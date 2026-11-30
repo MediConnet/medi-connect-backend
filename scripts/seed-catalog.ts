@@ -1,10 +1,10 @@
 /**
  * Deja el catalogo listo para produccion:
  *
- *   1. Borra la categoria "Clinica" duplicada (slug `clinic`). El canonico es
- *      `clinica`: es el que produce TYPE_TO_SLUG y el que usa el panel web.
- *      Con las dos filas presentes, el registro resolvia la categoria con un
- *      findFirst sin orden y podia asignar cualquiera de las dos.
+ *   1. Borra las categorias de clinica (slugs `clinic` y `clinica`). El modulo
+ *      de clinicas esta retirado para un desarrollo futuro y el registro ya
+ *      rechaza ese tipo, asi que las dos filas son datos muertos. Una
+ *      categoria con proveedores detras no se borra: se avisa.
  *
  *   2. Inserta las ciudades que falten. El registro de cualquier proveedor
  *      obliga a elegir una ciudad de esta lista, asi que una ciudad ausente
@@ -81,42 +81,42 @@ async function main() {
       : "=== SIMULACION — no se escribe nada (agrega --apply) ===\n",
   );
 
-  // ─────────────────────────────── 1. categoria duplicada
-  console.log("1) CATEGORIA \"Clinica\" DUPLICADA");
-  const duplicada = await prisma.service_categories.findFirst({
-    where: { slug: "clinic" },
-    select: { id: true, name: true },
-  });
-  const canonica = await prisma.service_categories.findFirst({
-    where: { slug: "clinica" },
-    select: { id: true },
+  // ─────────────────────────────── 1. categorias de clinica (modulo retirado)
+  //
+  // El modulo de clinicas se retiro para un desarrollo futuro: no se ofrece en
+  // el panel web ni en la app, y el registro ya rechaza `type: "clinica"`
+  // (RETIRED_PROVIDER_TYPES). Las dos filas del catalogo ("clinic" y
+  // "clinica", duplicadas entre si) son datos muertos: se borran.
+  //
+  // Para reactivar clinicas hay que sacar el tipo de RETIRED_PROVIDER_TYPES y
+  // volver a sembrar UNA sola fila, con slug `clinica`.
+  console.log("1) CATEGORIAS DE CLINICA (modulo retirado)");
+  const deClinica = await prisma.service_categories.findMany({
+    where: { slug: { in: ["clinic", "clinica"] } },
+    select: { id: true, slug: true, name: true },
+    orderBy: { id: "asc" },
   });
 
-  if (!duplicada) {
-    console.log("   no hay fila con slug `clinic`: nada que hacer");
-  } else if (!canonica) {
-    console.log("   ATENCION: existe `clinic` pero no `clinica`. No se toca nada:");
-    console.log("   borrarla dejaria el sistema sin categoria de clinica.");
+  if (deClinica.length === 0) {
+    console.log("   no hay filas de clinica: nada que hacer");
   } else {
-    const enUso = await prisma.providers.count({ where: { category_id: duplicada.id } });
-    console.log(`   fila duplicada: id=${duplicada.id} slug=clinic`);
-    console.log(`   fila canonica:  id=${canonica.id} slug=clinica`);
-    console.log(`   proveedores apuntando a la duplicada: ${enUso}`);
+    for (const c of deClinica) {
+      const enUso = await prisma.providers.count({ where: { category_id: c.id } });
+      console.log(`   id=${c.id} slug=${String(c.slug).padEnd(8)} proveedores=${enUso}`);
 
-    if (APLICAR) {
       if (enUso > 0) {
-        // Se mueven antes de borrar: la FK es NoAction, no cascada.
-        const movidos = await prisma.providers.updateMany({
-          where: { category_id: duplicada.id },
-          data: { category_id: canonica.id },
-        });
-        console.log(`   ${movidos.count} proveedores movidos a la fila canonica`);
+        // No se borra una categoria con proveedores detras: la FK es NoAction,
+        // no cascada, y quedarian sin tipo. Esto solo puede pasar si alguien
+        // registro una clinica antes del bloqueo.
+        console.log("      TIENE PROVEEDORES: no se borra. Revisalos a mano antes.");
+        continue;
       }
-      await prisma.service_categories.delete({ where: { id: duplicada.id } });
-      console.log("   fila duplicada borrada");
-    } else {
-      if (enUso > 0) console.log("   se moverian a la canonica y luego se borraria la duplicada");
-      else console.log("   se borraria la duplicada");
+      if (APLICAR) {
+        await prisma.service_categories.delete({ where: { id: c.id } });
+        console.log("      borrada");
+      } else {
+        console.log("      se borraria");
+      }
     }
   }
 
