@@ -15,6 +15,7 @@ import {
   isProviderApproved,
 } from "../clinics/clinic-context";
 import {
+  CATEGORY_SLUG_ALIASES,
   ROLE_TO_ENUM,
   SLUG_TO_LABEL_ES,
   TYPE_TO_SLUG,
@@ -211,6 +212,38 @@ async function sendProviderRequestSubmittedEmail(
   }
 }
 
+/**
+ * Busca la categoria de servicio por su slug.
+ *
+ * El catalogo arrastraba dos filas "Clinica" (slug `clinic` y slug `clinica`).
+ * Esto se resolvia antes con un findFirst sobre un OR de ambos slugs y sin
+ * orden, asi que Postgres podia devolver cualquiera de las dos: la misma
+ * clinica acababa en una categoria distinta segun el registro, y cualquier
+ * consulta que filtrara por un unico slug dejaba de encontrarla.
+ *
+ * Ahora se busca primero el slug exacto y solo si no existe se prueban sus
+ * alias. El resultado deja de depender del orden fisico de las filas.
+ */
+async function buscarCategoriaDeServicio(
+  prisma: any,
+  categorySlug: string,
+): Promise<{ id: number } | null> {
+  const exacta = await prisma.service_categories.findFirst({
+    where: { slug: categorySlug },
+    select: { id: true },
+  });
+  if (exacta) return exacta;
+
+  const alias = CATEGORY_SLUG_ALIASES[categorySlug];
+  if (!alias || alias.length === 0) return null;
+
+  return prisma.service_categories.findFirst({
+    where: { slug: { in: alias } },
+    orderBy: { id: "asc" },
+    select: { id: true },
+  });
+}
+
 // HELPER: Crea el perfil de proveedor
 async function createProviderProfile(prisma: any, userId: string, body: any) {
   const providerId = randomUUID();
@@ -231,16 +264,7 @@ async function createProviderProfile(prisma: any, userId: string, body: any) {
 
   const categorySlug = body.type ? TYPE_TO_SLUG[body.type] || "doctor" : "doctor";
 
-  const category = await prisma.service_categories.findFirst({
-    where: {
-      OR: [
-        { slug: categorySlug },
-        ...(categorySlug === "clinica" ? [{ slug: "clinic" }] : []),
-        ...(categorySlug === "clinic" ? [{ slug: "clinica" }] : []),
-      ]
-    },
-    select: { id: true },
-  });
+  const category = await buscarCategoriaDeServicio(prisma, categorySlug);
   const categoryId = category ? category.id : null;
 
   const commissionFieldMap: Record<string, string> = {
@@ -440,16 +464,7 @@ async function updateExistingProviderProfile(
   );
 
   const categorySlug = body.type ? TYPE_TO_SLUG[body.type] || "doctor" : "doctor";
-  const category = await prisma.service_categories.findFirst({
-    where: {
-      OR: [
-        { slug: categorySlug },
-        ...(categorySlug === "clinica" ? [{ slug: "clinic" }] : []),
-        ...(categorySlug === "clinic" ? [{ slug: "clinica" }] : []),
-      ],
-    },
-    select: { id: true },
-  });
+  const category = await buscarCategoriaDeServicio(prisma, categorySlug);
   const categoryId = category ? category.id : null;
 
   let yearsExp = 0;
