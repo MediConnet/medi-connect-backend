@@ -44,6 +44,21 @@ export async function handler(event: APIGatewayProxyEventV2): Promise<APIGateway
     return optionsResponse(event);
   }
 
+  // Guardia unica para todo /api/admin/*.
+  //
+  // Cada controlador comprobaba el rol por su cuenta, y los diez endpoints de
+  // admin/payments.controller.ts no lo hacian: quedaban abiertos sin
+  // credenciales la lista de desembolsos, el historial de transacciones, el
+  // "marcar como pagado" y la aprobacion de reembolsos. Con la comprobacion
+  // aqui, ninguna ruta de administracion puede quedarse sin proteger por olvido,
+  // ni las que se agreguen despues. Las comprobaciones de cada controlador se
+  // mantienen: no estorban y sirven si alguna funcion se reutiliza fuera de aqui.
+  const adminAuth = await requireRole(event, [enum_roles.admin]);
+  if ('statusCode' in adminAuth) {
+    logger.warn('Intento de acceso a /api/admin sin rol de administrador', { method, path });
+    return adminAuth;
+  }
+
   try {
     // GET /api/admin/settings
     if (method === 'GET' && path === '/api/admin/settings') {
@@ -1511,14 +1526,32 @@ async function approveAdRequest(event: APIGatewayProxyEventV2): Promise<APIGatew
     // El cuerpo será el título (ej. "20% descuento") o la descripción
     const pushBody = updatedAd.title || updatedAd.subtitle || 'Revisa las últimas promociones en la app.';
     
+    // El destino se resuelve con la categoria y las sucursales actuales del
+    // proveedor, igual que en /api/public/ads: target_screen y target_id se
+    // guardaron al crear el anuncio y pueden estar obsoletos o apuntar al
+    // recurso equivocado (ver shared/ad-navigation.ts).
+    const { resolveAdNavigation } = await import('../shared/ad-navigation');
+    const proveedorAnuncio = updatedAd.provider_id
+      ? await prisma.providers.findUnique({
+          where: { id: updatedAd.provider_id },
+          select: { service_categories: { select: { slug: true } } },
+        })
+      : null;
+    const destino = await resolveAdNavigation(
+      prisma,
+      updatedAd.provider_id,
+      proveedorAnuncio?.service_categories?.slug,
+    );
+    const destinoId = Object.values(destino.params)[0];
+
     await patientNotificationService.broadcast({
       type: 'general',
       title: pushTitle,
       body: pushBody,
       data: {
         adId: updatedAd.id,
-        screen: updatedAd.target_screen || 'Home',
-        ...(updatedAd.target_id && { targetId: updatedAd.target_id }),
+        screen: destino.screen,
+        ...(destinoId && { targetId: destinoId }),
       },
     });
     console.log(`📲 [APPROVE_AD_REQUEST] Push broadcast enviado con éxito para anuncio: ${updatedAd.id}`);

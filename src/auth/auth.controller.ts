@@ -10,11 +10,12 @@ import * as crypto from "crypto";
 import { randomUUID } from "crypto";
 import { OAuth2Client } from "google-auth-library";
 import { enum_roles, enum_verification } from "../generated/prisma/client";
-import { requireAuth } from "../shared/auth";
+import { hashToken, issueTokenPair, requireAuth, verifyJWT } from "../shared/auth";
 import {
   isProviderApproved,
 } from "../clinics/clinic-context";
 import {
+  CATEGORY_SLUG_ALIASES,
   ROLE_TO_ENUM,
   SLUG_TO_LABEL_ES,
   TYPE_TO_SLUG,
@@ -33,9 +34,17 @@ import {
   successResponse,
   unauthorizedResponse,
 } from "../shared/response";
-import { validatePayloadSize } from "../shared/security";
+import {
+  comprobarIntentosLogin,
+  limpiarBloqueoPorCorreo,
+  limpiarIntentosLogin,
+  obtenerIpCliente,
+  registrarIntentoFallido,
+  validatePayloadSize,
+} from "../shared/security";
 import { storeFilesLocally, uploadFilesToCloudinary } from "../shared/uploads";
 import {
+  esErrorDeValidacion,
   changePasswordSchema,
   forgotPasswordSchema,
   loginSchema,
@@ -63,40 +72,23 @@ const getDeviceInfo = (event: APIGatewayProxyEventV2): string => {
   );
 };
 
-function generateLocalJWT(payload: {
+/**
+ * Emite el par access + refresh para un usuario.
+ *
+ * La duracion de cada uno sale del entorno (JWT_ACCESS_TOKEN_EXPIRATION y
+ * JWT_REFRESH_TOKEN_EXPIRATION) y cada tipo se firma con su propio secreto.
+ * Antes se emitia un unico token de 30 dias que hacia de los dos.
+ */
+function emitirTokens(payload: {
   sub: string;
   email: string;
   role: string | null;
-  expiresInSeconds?: number;
-}): string {
-  const header = { alg: "HS256", typ: "JWT" };
-  const base64UrlEncode = (str: string): string =>
-    Buffer.from(str)
-      .toString("base64")
-      .replace(/\+/g, "-")
-      .replace(/\//g, "_")
-      .replace(/=/g, "");
-  const encodedHeader = base64UrlEncode(JSON.stringify(header));
-  const now = Math.floor(Date.now() / 1000);
-  const expiresIn = payload.expiresInSeconds ?? 60 * 60 * 24 * 30; // 30 días por defecto
-  const jwtPayload = {
-    sub: payload.sub,
+}) {
+  return issueTokenPair({
     userId: payload.sub,
     email: payload.email,
     role: payload.role,
-    iat: now,
-    exp: now + expiresIn,
-  };
-  const encodedPayload = base64UrlEncode(JSON.stringify(jwtPayload));
-  const secret = process.env.JWT_SECRET || "local-dev-secret-key";
-  const signature = crypto
-    .createHmac("sha256", secret)
-    .update(`${encodedHeader}.${encodedPayload}`)
-    .digest("base64")
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=/g, "");
-  return `${encodedHeader}.${encodedPayload}.${signature}`;
+  });
 }
 
 function mapRoleToEnum(role: string): enum_roles {
@@ -220,6 +212,38 @@ async function sendProviderRequestSubmittedEmail(
   }
 }
 
+/**
+ * Busca la categoria de servicio por su slug.
+ *
+ * El catalogo arrastraba dos filas "Clinica" (slug `clinic` y slug `clinica`).
+ * Esto se resolvia antes con un findFirst sobre un OR de ambos slugs y sin
+ * orden, asi que Postgres podia devolver cualquiera de las dos: la misma
+ * clinica acababa en una categoria distinta segun el registro, y cualquier
+ * consulta que filtrara por un unico slug dejaba de encontrarla.
+ *
+ * Ahora se busca primero el slug exacto y solo si no existe se prueban sus
+ * alias. El resultado deja de depender del orden fisico de las filas.
+ */
+async function buscarCategoriaDeServicio(
+  prisma: any,
+  categorySlug: string,
+): Promise<{ id: number } | null> {
+  const exacta = await prisma.service_categories.findFirst({
+    where: { slug: categorySlug },
+    select: { id: true },
+  });
+  if (exacta) return exacta;
+
+  const alias = CATEGORY_SLUG_ALIASES[categorySlug];
+  if (!alias || alias.length === 0) return null;
+
+  return prisma.service_categories.findFirst({
+    where: { slug: { in: alias } },
+    orderBy: { id: "asc" },
+    select: { id: true },
+  });
+}
+
 // HELPER: Crea el perfil de proveedor
 async function createProviderProfile(prisma: any, userId: string, body: any) {
   const providerId = randomUUID();
@@ -240,16 +264,7 @@ async function createProviderProfile(prisma: any, userId: string, body: any) {
 
   const categorySlug = body.type ? TYPE_TO_SLUG[body.type] || "doctor" : "doctor";
 
-  const category = await prisma.service_categories.findFirst({
-    where: {
-      OR: [
-        { slug: categorySlug },
-        ...(categorySlug === "clinica" ? [{ slug: "clinic" }] : []),
-        ...(categorySlug === "clinic" ? [{ slug: "clinica" }] : []),
-      ]
-    },
-    select: { id: true },
-  });
+  const category = await buscarCategoriaDeServicio(prisma, categorySlug);
   const categoryId = category ? category.id : null;
 
   const commissionFieldMap: Record<string, string> = {
@@ -449,16 +464,7 @@ async function updateExistingProviderProfile(
   );
 
   const categorySlug = body.type ? TYPE_TO_SLUG[body.type] || "doctor" : "doctor";
-  const category = await prisma.service_categories.findFirst({
-    where: {
-      OR: [
-        { slug: categorySlug },
-        ...(categorySlug === "clinica" ? [{ slug: "clinic" }] : []),
-        ...(categorySlug === "clinic" ? [{ slug: "clinica" }] : []),
-      ],
-    },
-    select: { id: true },
-  });
+  const category = await buscarCategoriaDeServicio(prisma, categorySlug);
   const categoryId = category ? category.id : null;
 
   let yearsExp = 0;
@@ -671,6 +677,31 @@ async function processClinicInvitation(
 }
 
 // --- CONTROLLERS ---
+
+/**
+ * Traduce un error al responder.
+ *
+ * Si viene de datos mal formados por el cliente es un 400 con el detalle, no un
+ * 500 generico: un correo mal escrito en "olvide mi contrasena" respondia
+ * "Error al procesar solicitud" y el usuario no sabia que corregir.
+ */
+function respuestaDeError(
+  error: unknown,
+  mensajeGenerico: string,
+): APIGatewayProxyResult {
+  if (esErrorDeValidacion(error)) {
+    const detalle = error instanceof Error ? error.message : "";
+    console.warn(`[AUTH] Datos invalidos: ${detalle}`);
+    return errorResponse(
+      "Revisa los datos ingresados: alguno no tiene el formato correcto.",
+      400,
+      undefined,
+      undefined,
+      "INVALID_INPUT",
+    );
+  }
+  return internalErrorResponse(mensajeGenerico);
+}
 
 export async function register(
   event: APIGatewayProxyEventV2,
@@ -1124,7 +1155,7 @@ export async function register(
       return errorResponse("El usuario ya existe", 409);
     if (error.code === "P2002")
       return errorResponse("El usuario ya existe", 409);
-    return internalErrorResponse("Error al registrar usuario: " + error.message);
+    return respuestaDeError(error, "Error al registrar usuario: " + error.message);
   }
 }
 
@@ -1134,6 +1165,27 @@ export async function login(
   try {
     console.log("🔐 [LOGIN] Procesando inicio de sesión");
     const body = parseBody(event.body, loginSchema);
+
+    // Freno a la fuerza bruta: tras varios fallos seguidos se bloquea un rato.
+    // Mismo criterio que "olvide mi contrasena", pero contando por correo + IP.
+    const ipCliente = obtenerIpCliente(event);
+    const freno = comprobarIntentosLogin(body.email, ipCliente);
+    if (freno.bloqueado) {
+      const minutos = Math.ceil(freno.esperaSegundos / 60);
+      console.warn(
+        `⚠️ [LOGIN] Demasiados intentos fallidos para ${body.email} desde ${ipCliente}. Faltan ${freno.esperaSegundos}s.`,
+      );
+      // El codigo permite que la app y el panel ofrezcan recuperar la
+      // contrasena en vez de solo mostrar el error: el caso tipico de
+      // bloquearse es haber olvidado la clave.
+      return errorResponse(
+        `Demasiados intentos fallidos. Vuelve a intentarlo en ${minutos} ${minutos === 1 ? "minuto" : "minutos"}, o recupera tu contraseña.`,
+        429,
+        undefined,
+        event,
+        "TOO_MANY_ATTEMPTS",
+      );
+    }
     const isLocalDev =
       process.env.STAGE === "dev" ||
       process.env.NODE_ENV === "development" ||
@@ -1166,6 +1218,7 @@ export async function login(
           );
         }
         console.log(`[AUDIT LOGIN] Sin invitación pendiente para ${normalizedLoginEmail} — retornando USER_NOT_FOUND`);
+        registrarIntentoFallido(body.email, ipCliente);
         return unauthorizedResponse(
           "No existe una cuenta registrada con este correo electrónico.",
           "USER_NOT_FOUND",
@@ -1179,15 +1232,20 @@ export async function login(
 
       if (!user.is_active && !isDevelopment)
         return unauthorizedResponse("La cuenta de usuario está inactiva", "USER_INACTIVE");
-      if (!user.password_hash)
+      if (!user.password_hash) {
+        registrarIntentoFallido(body.email, ipCliente);
         return unauthorizedResponse("Credenciales inválidas");
+      }
 
       const passwordMatch = await bcrypt.compare(
         body.password,
         user.password_hash,
       );
 
-      if (!passwordMatch) return unauthorizedResponse("Credenciales inválidas", "WRONG_PASSWORD");
+      if (!passwordMatch) {
+        registrarIntentoFallido(body.email, ipCliente);
+        return unauthorizedResponse("Credenciales inválidas", "WRONG_PASSWORD");
+      }
 
       let patientInfo = null;
       if (user.role === enum_roles.patient) {
@@ -1294,25 +1352,40 @@ export async function login(
         }
       }
 
-      const jwtToken = generateLocalJWT({
+      // Credenciales correctas: el contador de fallos se borra.
+      limpiarIntentosLogin(body.email, ipCliente);
+
+      const tokens = emitirTokens({
         sub: user.id,
         email: user.email,
         role: user.role,
       });
 
-      try {
-        const expiresAt = new Date();
-        expiresAt.setHours(expiresAt.getHours() + 1);
+      // La sesion guarda la huella del REFRESH token, no el access.
+      //
+      // El refresh es el credencial de larga duracion y el unico que se
+      // comprueba contra la base (en /auth/refresh), asi que es el que permite
+      // revocar. Antes se guardaba el access token: revocar una sesion escribia
+      // revoked_at y nadie lo leia nunca, de modo que resetear la contrasena no
+      // echaba a nadie.
+      //
+      // Esto va fuera del try/catch a proposito: si no se puede crear la
+      // sesion, el refresh no funcionara, y es mejor fallar el login ahora que
+      // dejar al usuario con una sesion que se corta sola en una hora.
+      const expiresAt = new Date();
+      expiresAt.setSeconds(expiresAt.getSeconds() + tokens.refreshExpiresIn);
 
-        await prisma.sessions.create({
-          data: {
-            id: randomUUID(),
-            user_id: user.id,
-            token: jwtToken,
-            device_info: getDeviceInfo(event),
-            expires_at: expiresAt,
-          },
-        });
+      await prisma.sessions.create({
+        data: {
+          id: randomUUID(),
+          user_id: user.id,
+          token: hashToken(tokens.refreshToken),
+          device_info: getDeviceInfo(event),
+          expires_at: expiresAt,
+        },
+      });
+
+      try {
 
         const thirtyDaysAgo = new Date();
         thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
@@ -1340,11 +1413,14 @@ export async function login(
       }
 
       const responseData: any = {
-        token: jwtToken,
-        accessToken: jwtToken,
-        refreshToken: jwtToken,
-        idToken: jwtToken,
-        expiresIn: 3600,
+        // `token` e `idToken` quedan por compatibilidad con clientes que leen
+        // esos nombres; los que valen son accessToken y refreshToken.
+        token: tokens.accessToken,
+        accessToken: tokens.accessToken,
+        refreshToken: tokens.refreshToken,
+        idToken: tokens.accessToken,
+        expiresIn: tokens.expiresIn,
+        refreshExpiresIn: tokens.refreshExpiresIn,
         user: {
           id: user.id,
           userId: user.id,
@@ -1391,7 +1467,7 @@ export async function login(
     console.error("❌ [LOGIN] Error:", error.message);
     if (error.name === "NotAuthorizedException")
       return unauthorizedResponse("Credenciales inválidas");
-    return internalErrorResponse("Error al iniciar sesión");
+    return respuestaDeError(error, "Error al iniciar sesión");
   }
 }
 
@@ -1399,14 +1475,42 @@ export async function logout(
   event: APIGatewayProxyEventV2,
 ): Promise<APIGatewayProxyResult> {
   try {
-    const token = event.headers.authorization?.replace("Bearer ", "");
-    if (token) {
-      const prisma = getPrismaClient();
-      await prisma.sessions.updateMany({
-        where: { token: token },
+    const prisma = getPrismaClient();
+
+    // La sesion se identifica por el refresh token, que es lo que se guarda.
+    // Antes se buscaba por el access token y nunca coincidia con nada, asi que
+    // cerrar sesion no revocaba nada en el servidor.
+    let refreshToken: string | undefined;
+    try {
+      const body = typeof event.body === "string" ? JSON.parse(event.body) : event.body;
+      if (body?.refreshToken && typeof body.refreshToken === "string") {
+        refreshToken = body.refreshToken;
+      }
+    } catch {
+      // Cuerpo ausente o ilegible: se sigue con el camino de abajo.
+    }
+
+    if (refreshToken) {
+      const revocadas = await prisma.sessions.updateMany({
+        where: { token: hashToken(refreshToken), revoked_at: null },
         data: { revoked_at: new Date() },
       });
+      console.log(`[LOGOUT] ${revocadas.count} sesion(es) revocadas por refresh token`);
+    } else {
+      // Cliente antiguo que no manda el refresh: no se sabe cual de sus
+      // sesiones cerrar, asi que se cierran todas. Es lo que espera quien
+      // pulsa "cerrar sesion", y nunca deja una sesion viva por error.
+      const accessToken = event.headers.authorization?.replace("Bearer ", "");
+      const claims = accessToken ? verifyJWT(accessToken, "access") : null;
+      if (claims?.sub) {
+        const revocadas = await prisma.sessions.updateMany({
+          where: { user_id: String(claims.sub), revoked_at: null },
+          data: { revoked_at: new Date() },
+        });
+        console.log(`[LOGOUT] ${revocadas.count} sesion(es) revocadas por usuario`);
+      }
     }
+
     return successResponse({ message: "Sesión cerrada exitosamente" });
   } catch (error) {
     return successResponse({ message: "Sesión cerrada" });
@@ -1426,14 +1530,16 @@ export async function refresh(
       !USER_POOL_ID;
 
     if (isLocalDev) {
-      const parts = refreshToken.split(".");
-      if (parts.length !== 3)
-        return unauthorizedResponse("Formato de token inválido");
-
-      const base64Url = parts[1];
-      const base64 = base64Url.replace(/-/g, "+").replace(/_/g, "/");
-      const jsonPayload = Buffer.from(base64, "base64").toString("utf-8");
-      const decoded = JSON.parse(jsonPayload);
+      // Se verifica la FIRMA, no solo el contenido. Antes se hacia
+      // base64-decode del payload y se emitia un token nuevo para el usuario
+      // que dijera: bastaba fabricar un "refresh token" con el id de otra
+      // persona para recibir una sesion valida como esa persona.
+      // Tiene que ser un refresh token de verdad: un access token no sirve
+      // para renovar, y asi su vida corta significa algo.
+      const decoded = verifyJWT(refreshToken, "refresh");
+      if (!decoded) {
+        return unauthorizedResponse("Token invalido o expirado");
+      }
 
       const prisma = getPrismaClient();
       const user = await prisma.users.findFirst({
@@ -1442,10 +1548,35 @@ export async function refresh(
 
       if (!user) return unauthorizedResponse("Usuario no encontrado");
 
+      if (!user.is_active) {
+        return unauthorizedResponse("La cuenta esta desactivada");
+      }
+
+      // La firma del token no basta: hay que comprobar que la sesion siga
+      // viva. Es lo que hace que revocar signifique algo — al resetear o
+      // cambiar la contrasena se marcan todas las sesiones como revocadas, y
+      // a partir de aqui dejan de poder renovarse.
+      const sesion = await prisma.sessions.findFirst({
+        where: {
+          user_id: user.id,
+          token: hashToken(refreshToken),
+          revoked_at: null,
+          expires_at: { gt: new Date() },
+        },
+        select: { id: true },
+      });
+
+      if (!sesion) {
+        console.warn(
+          `[REFRESH] Sesion no encontrada, revocada o vencida para ${user.email}`,
+        );
+        return unauthorizedResponse("La sesión ya no es válida. Inicia sesión de nuevo.");
+      }
+
       const normalizedRole = user.role
         ? String(user.role).toLowerCase()
         : "patient";
-      const newToken = generateLocalJWT({
+      const tokens = emitirTokens({
         sub: user.id,
         email: user.email,
         role: user.role,
@@ -1487,10 +1618,27 @@ export async function refresh(
       }
       const normalizedServiceType = normalizeProviderServiceType(serviceType);
 
+      // El refresh se rota, asi que la fila tiene que apuntar al nuevo. Si no,
+      // la siguiente renovacion no encontraria la sesion.
+      const nuevaCaducidad = new Date();
+      nuevaCaducidad.setSeconds(
+        nuevaCaducidad.getSeconds() + tokens.refreshExpiresIn,
+      );
+      await prisma.sessions.update({
+        where: { id: sesion.id },
+        data: {
+          token: hashToken(tokens.refreshToken),
+          expires_at: nuevaCaducidad,
+        },
+      });
+
       const responseData: any = {
-        token: newToken,
-        accessToken: newToken,
-        refreshToken: newToken,
+        token: tokens.accessToken,
+        accessToken: tokens.accessToken,
+        // El refresh tambien se rota: cada renovacion entrega un par nuevo.
+        refreshToken: tokens.refreshToken,
+        expiresIn: tokens.expiresIn,
+        refreshExpiresIn: tokens.refreshExpiresIn,
         user: {
           id: user.id,
           userId: user.id,
@@ -1525,8 +1673,8 @@ export async function refresh(
       expiresIn: response.AuthenticationResult?.ExpiresIn,
     });
   } catch (error: any) {
-    logger.error("Error in refresh", error);
-    return internalErrorResponse("Error al refrescar token");
+    if (!esErrorDeValidacion(error)) logger.error("Error in refresh", error);
+    return respuestaDeError(error, "Error al refrescar token");
   }
 }
 
@@ -1656,8 +1804,16 @@ export async function changePassword(
         data: { password_hash: newPasswordHash },
       });
 
+      // Cambiar la contrasena cierra las demas sesiones, igual que al
+      // resetearla. Si alguien entro con la contrasena vieja, cambiarla ahora
+      // lo echa de verdad: sus refresh tokens dejan de servir.
+      await prisma.sessions.updateMany({
+        where: { user_id: user.id, revoked_at: null },
+        data: { revoked_at: new Date() },
+      });
+
       console.log(
-        `✅ [CHANGE-PASSWORD] Contraseña cambiada localmente para usuario: ${user.id}`,
+        `✅ [CHANGE-PASSWORD] Contraseña cambiada localmente para usuario: ${user.id}. Sesiones revocadas.`,
       );
       return successResponse({ message: "Contraseña cambiada exitosamente" });
     }
@@ -1691,7 +1847,7 @@ export async function changePassword(
       );
     }
 
-    return internalErrorResponse("Error al cambiar contraseña");
+    return respuestaDeError(error, "Error al cambiar contraseña");
   }
 }
 
@@ -1833,10 +1989,8 @@ export async function forgotPassword(
     return successResponse(standardResponse);
   } catch (error: any) {
     console.error("❌ [FORGOT-PASSWORD] Error:", error.message);
-    logger.error("Error in forgotPassword", error);
-    return internalErrorResponse(
-      "Error al procesar solicitud. Por favor intenta nuevamente.",
-    );
+    if (!esErrorDeValidacion(error)) logger.error("Error in forgotPassword", error);
+    return respuestaDeError(error, "Error al procesar solicitud. Por favor intenta nuevamente.");
   }
 }
 
@@ -1916,6 +2070,16 @@ export async function resetPassword(
       `✅ [RESET-PASSWORD] Contraseña actualizada exitosamente para: ${user.email}`,
     );
 
+    // Quien recupero su contrasena demostro que controla el correo, asi que no
+    // tiene sentido dejarlo esperando el bloqueo por intentos fallidos: el caso
+    // normal es bloquearse por haberla olvidado, recuperarla y querer entrar ya.
+    const bloqueosBorrados = limpiarBloqueoPorCorreo(user.email);
+    if (bloqueosBorrados > 0) {
+      console.log(
+        `🔓 [RESET-PASSWORD] Bloqueo por intentos fallidos liberado para ${user.email}`,
+      );
+    }
+
     // Enviar email de confirmación (asíncrono)
     try {
       const { sendEmail } = await import("../shared/email-adapter");
@@ -1962,10 +2126,8 @@ export async function resetPassword(
     });
   } catch (error: any) {
     console.error("❌ [RESET-PASSWORD] Error:", error.message);
-    logger.error("Error in resetPassword", error);
-    return internalErrorResponse(
-      "Error al restablecer contraseña. Por favor intenta nuevamente.",
-    );
+    if (!esErrorDeValidacion(error)) logger.error("Error in resetPassword", error);
+    return respuestaDeError(error, "Error al restablecer contraseña. Por favor intenta nuevamente.");
   }
 }
 
@@ -2008,10 +2170,8 @@ export async function deactivateAccount(
       "❌ [DEACTIVATE-ACCOUNT] Error al desactivar cuenta:",
       error.message,
     );
-    logger.error("Error in deactivateAccount", error);
-    return internalErrorResponse(
-      "Hubo un problema al intentar eliminar tu cuenta.",
-    );
+    if (!esErrorDeValidacion(error)) logger.error("Error in deactivateAccount", error);
+    return respuestaDeError(error, "Hubo un problema al intentar eliminar tu cuenta.");
   }
 }
 
@@ -2177,28 +2337,30 @@ export async function socialLogin(
     const firstName = nameParts[0] || "";
     const lastName = nameParts.slice(1).join(" ") || "";
 
-    const jwtToken = generateLocalJWT({
+    const tokens = emitirTokens({
       sub: user.id,
       email: user.email,
       role: user.role,
     });
 
-    // Token válido por 30 días para usuarios sociales
     const expiresAt = new Date();
-    expiresAt.setDate(expiresAt.getDate() + 30);
+    expiresAt.setSeconds(expiresAt.getSeconds() + tokens.refreshExpiresIn);
     await prisma.sessions.create({
       data: {
         id: randomUUID(),
         user_id: user.id,
-        token: jwtToken,
+        token: hashToken(tokens.refreshToken),
         device_info: getDeviceInfo(event),
         expires_at: expiresAt,
       },
     });
 
     return successResponse({
-      token: jwtToken,
-      accessToken: jwtToken,
+      token: tokens.accessToken,
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
+      expiresIn: tokens.expiresIn,
+      refreshExpiresIn: tokens.refreshExpiresIn,
       user: {
         id: user.id,
         email: user.email,
@@ -2211,6 +2373,6 @@ export async function socialLogin(
     });
   } catch (error: any) {
     console.error("❌ [SOCIAL-LOGIN] Error:", error.message);
-    return internalErrorResponse("Error en social login");
+    return respuestaDeError(error, "Error en social login");
   }
 }

@@ -57,6 +57,22 @@ export const TYPE_TO_SLUG: Record<string, string> = {
   centro_estetico: "aesthetic",
 };
 
+/**
+ * Slugs equivalentes de una misma categoria en el catalogo.
+ *
+ * El catalogo real arrastraba dos filas "Clinica" (`clinic` y `clinica`). Se
+ * conserva `clinica` como canonico (es el que produce TYPE_TO_SLUG y el que usa
+ * el panel web) y el resto queda aqui como alias de respaldo, para bases que
+ * todavia tengan la fila antigua.
+ */
+export const CATEGORY_SLUG_ALIASES: Record<string, string[]> = {
+  clinica: ["clinic"],
+  clinic: ["clinica"],
+  laboratory: ["laboratorio"],
+  laboratorio: ["laboratory"],
+  aesthetic: ["estetica"],
+};
+
 // ── Service category slug → etiqueta legible en español (para emails/notificaciones) ──
 export const SLUG_TO_LABEL_ES: Record<string, string> = {
   doctor: "Médico",

@@ -138,47 +138,127 @@ export async function createAppointment(
     }
 
     const specialtyRecord = doctor.provider_specialties[0];
-    let appointmentCost = body.price != null
-      ? Number(body.price)
-      : (specialtyRecord?.fee ? Number(specialtyRecord.fee) : 0);
+    let appointmentCost = specialtyRecord?.fee ? Number(specialtyRecord.fee) : 0;
 
-    // Si se envía consultationPriceId, usar el precio del servicio en lugar de la tarifa de especialidad
+    // Si se envía consultationPriceId, usar el precio de ese servicio en lugar
+    // de la tarifa de especialidad.
+    //
+    // El id puede apuntar a dos tablas distintas, porque el listado que ve el
+    // paciente en la app no siempre sale de la misma:
+    //   - consultation_prices: tipos de consulta de un médico.
+    //   - provider_catalog:    el "catálogo" de servicios/tratamientos que la app
+    //                          muestra para estéticas, farmacias, etc. (el detalle
+    //                          público del proveedor lo devuelve como `services`).
+    // Antes solo se buscaba en consultation_prices; con un id del catálogo la
+    // búsqueda fallaba en silencio y la cita se creaba con la tarifa de
+    // especialidad, así que al paciente se le cobraba un precio distinto al que
+    // vio en pantalla.
     if (body.consultationPriceId) {
-      const consultationPrice = await prisma.consultation_prices.findUnique({
-        where: { id: body.consultationPriceId },
+      // Las búsquedas van acotadas al proveedor de la cita: sin eso, un id de
+      // otro proveedor serviría para pagar un precio que no corresponde.
+      const consultationPrice = await prisma.consultation_prices.findFirst({
+        where: {
+          id: body.consultationPriceId,
+          provider_id: body.doctorId,
+          is_active: true,
+        },
       });
-      if (consultationPrice && consultationPrice.is_active) {
+
+      if (consultationPrice) {
         appointmentCost = Number(consultationPrice.price);
         console.log(
-          `💰 [DEBUG] Usando precio de servicio (consultationPriceId=${body.consultationPriceId}): ${appointmentCost}`,
+          `💰 [DEBUG] Usando precio de consultation_prices (id=${body.consultationPriceId}): ${appointmentCost}`,
         );
       } else {
-        console.warn(
-          `⚠️ [DEBUG] consultationPriceId=${body.consultationPriceId} no encontrado o inactivo, usando tarifa de especialidad: ${appointmentCost}`,
-        );
+        const catalogItem = await prisma.provider_catalog.findFirst({
+          where: {
+            id: body.consultationPriceId,
+            provider_id: body.doctorId,
+            // Mismo filtro que usa el listado publico: solo se puede agendar un
+            // servicio que el paciente realmente ve.
+            is_available: true,
+          },
+        });
+
+        if (catalogItem?.price != null) {
+          appointmentCost = Number(catalogItem.price);
+          console.log(
+            `💰 [DEBUG] Usando precio de provider_catalog (id=${body.consultationPriceId}, "${catalogItem.name}"): ${appointmentCost}`,
+          );
+        } else {
+          // No se cae de vuelta a la tarifa de especialidad: el paciente eligió un
+          // servicio con un precio concreto y cobrarle otro importe es cobrarle algo
+          // que nunca aceptó. Mejor fallar y que vuelva a elegir.
+          console.error(
+            `❌ [APPOINTMENTS] consultationPriceId=${body.consultationPriceId} no existe en consultation_prices ni en provider_catalog del proveedor ${body.doctorId}`,
+          );
+          return errorResponse(
+            "El servicio seleccionado ya no está disponible. Vuelve a elegirlo e inténtalo de nuevo.",
+            400,
+          );
+        }
       }
     } else {
-      console.log(
-        `💰 [DEBUG] Costo de cita capturado de la especialidad: ${appointmentCost}`,
-      );
-    }
-
-    if (body.discount) {
-      let discountPercentage = 0;
-      if (typeof body.discount === "number") {
-        discountPercentage = body.discount;
-      } else if (typeof body.discount === "string") {
-        const match = body.discount.match(/(\d+)/);
-        if (match) {
-          discountPercentage = parseFloat(match[1]);
+      // Sin servicio elegido se cobra la tarifa de consulta del proveedor. Esa
+      // tarifa siempre es una opcion valida: los servicios del catalogo se
+      // suman a ella, no la reemplazan.
+      //
+      // Se resuelve igual que en el detalle publico (public.controller.ts), que
+      // es lo que el paciente ve en pantalla: primero la tarifa de especialidad
+      // y, si no hay, el primer tipo de consulta activo.
+      if (!(appointmentCost > 0)) {
+        const tarifaConsulta = await prisma.consultation_prices.findFirst({
+          where: { provider_id: body.doctorId, is_active: true },
+          orderBy: { created_at: "asc" },
+        });
+        if (tarifaConsulta) {
+          appointmentCost = Number(tarifaConsulta.price);
         }
       }
 
-      if (discountPercentage > 0 && discountPercentage <= 100) {
+      if (!(appointmentCost > 0)) {
+        console.error(
+          `❌ [APPOINTMENTS] El proveedor ${body.doctorId} no tiene tarifa de consulta configurada`,
+        );
+        return errorResponse(
+          "Este proveedor todavía no tiene una tarifa de consulta configurada. Elige uno de sus servicios o inténtalo más tarde.",
+          400,
+        );
+      }
+
+      console.log(
+        `💰 [DEBUG] Sin servicio elegido: se usa la tarifa de consulta: ${appointmentCost}`,
+      );
+    }
+
+    // El descuento NO se toma del cuerpo de la peticion. Lo que manda la app
+    // solo indica que el paciente viene desde un anuncio; el porcentaje real se
+    // busca en provider_ads (aprobado, activo y vigente). Antes se aplicaba el
+    // numero del cliente tal cual, asi que cualquiera podia mandar
+    // discount: 100 y agendar en $0.
+    if (body.discount) {
+      const { resolveActiveAdDiscount } = await import("../shared/ad-discount");
+      const discountPercentage = await resolveActiveAdDiscount(
+        prisma,
+        body.doctorId,
+      );
+
+      if (discountPercentage > 0) {
         const discountAmount = (appointmentCost * discountPercentage) / 100;
         appointmentCost = Number((appointmentCost - discountAmount).toFixed(2));
         console.log(
-          `🏷️ [DEBUG] Aplicando descuento de anuncio: ${discountPercentage}% (-$${discountAmount}). Nuevo costo: $${appointmentCost}`,
+          `🏷️ [DEBUG] Descuento de anuncio verificado: ${discountPercentage}% (-$${discountAmount}). Nuevo costo: $${appointmentCost}`,
+        );
+      } else {
+        // Cobrar el precio completo en silencio seria cobrarle al paciente algo
+        // distinto de lo que vio: la pantalla le mostro el precio con descuento.
+        // Mejor avisar y que vuelva a entrar con el precio actualizado.
+        console.warn(
+          `⚠️ [APPOINTMENTS] Se pidio descuento (${body.discount}) para el proveedor ${body.doctorId}, pero no hay ningun anuncio vigente que lo respalde.`,
+        );
+        return errorResponse(
+          "La promoción ya no está vigente. Vuelve a abrir el servicio para ver el precio actualizado.",
+          409,
         );
       }
     }
@@ -188,6 +268,25 @@ export async function createAppointment(
     // Validar pasado
     if (scheduledFor < new Date()) {
       return errorResponse("Appointment date cannot be in the past", 400);
+    }
+
+    // Segunda capa: la app ya solo ofrece turnos validos, pero el servidor no
+    // puede fiarse de eso. Sin esta comprobacion, una peticion armada a mano
+    // podia agendar fuera de la jornada, en el almuerzo o en una hora que el
+    // proveedor bloqueo.
+    const { validarHorarioDelProveedor } = await import(
+      "../doctors/availability.controller"
+    );
+    const motivoRechazo = await validarHorarioDelProveedor(
+      prisma,
+      body.doctorId,
+      scheduledFor,
+    );
+    if (motivoRechazo) {
+      console.warn(
+        `[APPOINTMENTS] Horario rechazado para ${body.doctorId} @ ${scheduledFor.toISOString()}: ${motivoRechazo}`,
+      );
+      return errorResponse(motivoRechazo, 400);
     }
 
     const conflict = await prisma.appointments.findFirst({
@@ -225,7 +324,13 @@ export async function createAppointment(
 
     const initialStatus = isOnlinePayment ? "PENDING_PAYMENT" : "PENDING";
 
-    const appointment = await prisma.appointments.create({
+    // El create va envuelto porque la comprobacion de conflicto de arriba no es
+    // atomica: entre el findFirst y el insert cabe otra peticion. El indice
+    // unico parcial appointments_slot_activo_unico es quien lo garantiza, y
+    // aqui se traduce su error (P2002) al mismo 409 de siempre.
+    let appointment;
+    try {
+      appointment = await prisma.appointments.create({
       data: {
         id: randomUUID(),
         patient_id: patient.id,
@@ -251,7 +356,19 @@ export async function createAppointment(
         provider_branches: true,
         specialties: true,
       },
-    });
+      });
+    } catch (createError: any) {
+      if (createError?.code === "P2002") {
+        console.warn(
+          `⚠️ [RACE CONDITION] Dos reservas simultáneas para ${body.doctorId} @ ${scheduledFor.toISOString()}; la base rechazó la segunda.`,
+        );
+        return errorResponse(
+          "Lo sentimos, este horario ya no está disponible. Por favor selecciona otro.",
+          409,
+        );
+      }
+      throw createError;
+    }
 
     console.log(
       `✅ [PATIENTS] Cita creada. Estado: ${initialStatus} | Costo: ${appointmentCost} | Especialidad: ${body.specialtyId}`,
