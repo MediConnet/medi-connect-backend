@@ -60,18 +60,38 @@ export const TYPE_TO_SLUG: Record<string, string> = {
 /**
  * Slugs equivalentes de una misma categoria en el catalogo.
  *
- * El catalogo real arrastraba dos filas "Clinica" (`clinic` y `clinica`). Se
- * conserva `clinica` como canonico (es el que produce TYPE_TO_SLUG y el que usa
- * el panel web) y el resto queda aqui como alias de respaldo, para bases que
- * todavia tengan la fila antigua.
+ * Existen porque el catalogo se sembro con nombres en ingles y en español
+ * segun la epoca. Se busca siempre el slug exacto primero y estos alias solo
+ * actuan como respaldo, de forma determinista.
  */
 export const CATEGORY_SLUG_ALIASES: Record<string, string[]> = {
-  clinica: ["clinic"],
-  clinic: ["clinica"],
   laboratory: ["laboratorio"],
   laboratorio: ["laboratory"],
   aesthetic: ["estetica"],
 };
+
+/**
+ * Tipos de proveedor retirados.
+ *
+ * El modulo de clinicas se retiro para un desarrollo futuro: no se ofrece en
+ * el panel web ni en la app. El registro debe rechazarlos de forma explicita,
+ * porque ocultar la opcion en la interfaz no impide que alguien llame al
+ * endpoint con `type: "clinica"` y se cree un proveedor que nadie administra.
+ */
+export const RETIRED_PROVIDER_TYPES: readonly string[] = [
+  "clinic",
+  "clinica",
+  "clínica",
+  "clinics",
+];
+
+/**
+ * Tipos de proveedor que el registro acepta hoy. Se derivan de TYPE_TO_SLUG
+ * para que al reactivar clinicas baste con sacarla de RETIRED_PROVIDER_TYPES.
+ */
+export const ACTIVE_PROVIDER_TYPES: readonly string[] = Object.keys(
+  TYPE_TO_SLUG,
+).filter((tipo) => !RETIRED_PROVIDER_TYPES.includes(tipo));
 
 // ── Service category slug → etiqueta legible en español (para emails/notificaciones) ──
 export const SLUG_TO_LABEL_ES: Record<string, string> = {

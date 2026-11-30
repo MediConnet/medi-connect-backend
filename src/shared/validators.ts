@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { enum_appt_status, enum_payment_method } from "../generated/prisma/client";
 import {
+  ACTIVE_PROVIDER_TYPES,
   BANK_ACCOUNT_TYPES,
   CLINIC_APPOINTMENT_STATUSES,
   CONSULTATION_TYPES,
@@ -9,6 +10,7 @@ import {
   PHARMACY_ORDER_STATUSES,
   RECEPTION_STATUSES,
   REGISTRATION_ROLES,
+  RETIRED_PROVIDER_TYPES,
 } from "./constants";
 
 const emptyStringToUndefined = (val: unknown) =>
@@ -27,6 +29,36 @@ const digitsOnlyOrUndefined = (val: unknown) => {
   const digits = val.replace(/\D/g, "");
   return digits.length === 0 ? undefined : digits;
 };
+/**
+ * Tipo de servicio del registro de proveedores.
+ *
+ * Antes era `z.string().optional()`, texto libre: ocultar la opcion de clinica
+ * en el panel web no impedia que un POST directo al endpoint con
+ * `type: "clinica"` creara un proveedor de un modulo retirado. La app de
+ * pacientes no envia este campo, asi que la lista blanca no la afecta.
+ */
+const tipoDeServicio = z
+  .string()
+  .optional()
+  .superRefine((valor, ctx) => {
+    if (valor === undefined || valor.trim() === "") return;
+    const tipo = valor.trim().toLowerCase();
+
+    if (RETIRED_PROVIDER_TYPES.includes(tipo)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "El registro de clínicas no está disponible por ahora.",
+      });
+      return;
+    }
+    if (!ACTIVE_PROVIDER_TYPES.includes(tipo)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Tipo de servicio no válido: ${valor}`,
+      });
+    }
+  });
+
 // Auth validators
 export const registerSchema = z.object({
   email: z.string().email(),
@@ -52,7 +84,7 @@ export const registerSchema = z.object({
   description: z.string().optional(),
   price: z.union([z.string(), z.number()]).optional(),
   chainId: z.string().optional(),
-  type: z.string().optional(),
+  type: tipoDeServicio,
   invitationToken: z.string().optional(), // Token de invitación de clínica
   medicalCenter: z.string().optional(),
 });
