@@ -421,6 +421,22 @@ export async function processNuveiPayment(
         authorizationCode: authorizationCode,
         amount: costDecimal,
       });
+    } else if (
+      String(status) === "0" ||
+      String(status).toLowerCase() === "pending" ||
+      [0, 1, 35].includes(statusDetail)
+    ) {
+      // Mismo caso que en el webhook: 3-D Secure en curso. El cobro no esta
+      // rechazado, solo sin resolver todavia, asi que la cita se queda esperando
+      // y es el webhook quien decide. Cancelar aqui dejaba cobros sin cita.
+      console.log(
+        `⏳ [PAYMENTS] Cobro en proceso (status=${status}, detail=${statusDetail}). Cita ${appointment.id} en espera del webhook.`,
+      );
+      return successResponse({
+        status: "pending",
+        transactionId: transactionId,
+        amount: costDecimal,
+      });
     } else {
       // Transacción rechazada o fallida
       // Liberar el horario inmediatamente para que otros pacientes puedan reservarlo
@@ -556,6 +572,32 @@ export async function handleNuveiWebhook(
     const isApproved = 
       (status === "success" || String(status) === "1") && 
       (statusDetail === 3 || Number(statusDetail) === 3);
+
+    // Nuvei avisa DOS veces cuando la tarjeta pasa por 3-D Secure: primero
+    // "Authentication Pending" (status 0, status_detail 35) mientras el paciente
+    // se autentica con su banco, y segundos despues el resultado de verdad.
+    //
+    // Ese primer aviso no es un rechazo. Tratarlo como tal cancelaba la cita, y
+    // cuando llegaba la aprobacion ya no habia cita que confirmar: el paciente
+    // quedaba cobrado y sin cita. Mientras la transaccion siga pendiente no se
+    // toca nada; si la aprobacion nunca llega, el job de los 15 min libera el
+    // horario igual que antes.
+    const estaPendiente =
+      !isApproved &&
+      (String(status) === "0" ||
+        String(status).toLowerCase() === "pending" ||
+        [0, 1, 35].includes(Number(statusDetail)));
+
+    if (estaPendiente) {
+      console.log(
+        `⏳ [WEBHOOK] Pago ${transactionId} todavia en proceso (status=${status}, detail=${statusDetail}, "${transaction?.message}"). La cita ${payment.appointment_id} se queda esperando el resultado definitivo.`,
+      );
+      return {
+        statusCode: 200,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ success: true }),
+      };
+    }
 
     if (isApproved) {
       // Una cita solo se confirma si en este momento seguia esperando el pago.
