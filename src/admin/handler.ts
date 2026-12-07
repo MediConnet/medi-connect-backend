@@ -1534,7 +1534,7 @@ async function approveAdRequest(event: APIGatewayProxyEventV2): Promise<APIGatew
     const proveedorAnuncio = updatedAd.provider_id
       ? await prisma.providers.findUnique({
           where: { id: updatedAd.provider_id },
-          select: { service_categories: { select: { slug: true } } },
+          select: { commercial_name: true, service_categories: { select: { slug: true } } },
         })
       : null;
     const destino = await resolveAdNavigation(
@@ -1543,15 +1543,29 @@ async function approveAdRequest(event: APIGatewayProxyEventV2): Promise<APIGatew
       proveedorAnuncio?.service_categories?.slug,
     );
     const destinoId = Object.values(destino.params)[0];
+    const categorySlug = proveedorAnuncio?.service_categories?.slug;
+    const toDateStr = (d: Date | string | null | undefined) =>
+      d ? new Date(d).toISOString().split('T')[0] : null;
+    const startDate = toDateStr(updatedAd.start_date);
+    const endDate = toDateStr(updatedAd.end_date);
+    const serviceLabel = categorySlug ? SLUG_TO_LABEL_ES[categorySlug] || categorySlug : null;
 
     await patientNotificationService.broadcast({
-      type: 'general',
+      type: 'sistema',
       title: pushTitle,
       body: pushBody,
       data: {
         adId: updatedAd.id,
         screen: destino.screen,
         ...(destinoId && { targetId: destinoId }),
+        ...(updatedAd.title && { promoTitle: updatedAd.title }),
+        ...(updatedAd.subtitle && { promoDescription: updatedAd.subtitle }),
+        ...(updatedAd.image_url && { imageUrl: updatedAd.image_url }),
+        ...(startDate && { startDate }),
+        ...(endDate && { endDate }),
+        isAdminAd: !updatedAd.provider_id,
+        ...(proveedorAnuncio?.commercial_name && { providerName: proveedorAnuncio.commercial_name }),
+        ...(serviceLabel && { serviceLabel }),
       },
     });
     console.log(`📲 [APPROVE_AD_REQUEST] Push broadcast enviado con éxito para anuncio: ${updatedAd.id}`);
@@ -1700,7 +1714,7 @@ async function approveRequest(event: APIGatewayProxyEventV2): Promise<APIGateway
       mainBranch?.name ||
       "Un nuevo proveedor";
 
-    let type: any = "general";
+    let type: any = "sistema";
     let title = "¡Nuevo proveedor disponible! 🎉";
     let body = `${providerName} se ha unido a DOCALINK. Ya puedes consultar sus servicios y agendar con ellos.`;
 

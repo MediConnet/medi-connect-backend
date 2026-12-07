@@ -10,8 +10,7 @@ export type PatientNotificationType =
   | "farmacia"
   | "ambulancia"
   | "sistema"
-  | "insumo"
-  | "general";
+  | "insumo";
 
 interface CreatePatientNotificationDTO {
   patientId: string;

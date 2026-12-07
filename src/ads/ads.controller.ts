@@ -150,7 +150,7 @@ export async function createAdRequest(event: APIGatewayProxyEventV2): Promise<AP
           { 
             status: 'APPROVED',
             is_active: true,
-            end_date: { gt: new Date() } 
+            OR: [{ end_date: null }, { end_date: { gt: new Date() } }]
           }
         ]
       }
@@ -168,6 +168,22 @@ export async function createAdRequest(event: APIGatewayProxyEventV2): Promise<AP
 
     if (!badge_text || !discount_title || !description || !button_text || !start_date) {
       return errorResponse('Faltan campos obligatorios.', 400);
+    }
+
+    if (!end_date) {
+      return errorResponse('La fecha de fin es obligatoria.', 400);
+    }
+
+    const startDateValue = new Date(start_date);
+    const endDateValue = new Date(end_date);
+    if (isNaN(startDateValue.getTime())) {
+      return errorResponse('La fecha de inicio no es válida.', 400);
+    }
+    if (isNaN(endDateValue.getTime())) {
+      return errorResponse('La fecha de fin no es válida.', 400);
+    }
+    if (endDateValue.getTime() < startDateValue.getTime()) {
+      return errorResponse('La fecha de fin no puede ser anterior a la fecha de inicio.', 400);
     }
 
     const descuento = normalizeDiscountTitle(discount_title);
@@ -205,8 +221,8 @@ export async function createAdRequest(event: APIGatewayProxyEventV2): Promise<AP
         action_text: button_text,
         image_url: finalImageUrl,
         start_date: new Date(start_date),
-        end_date: end_date ? new Date(end_date) : null,
-        is_active: true,       
+        end_date: new Date(end_date),
+        is_active: true,
         status: 'PENDING', 
         bg_color_hex: colors.bg, 
         accent_color_hex: colors.accent, 
@@ -472,6 +488,22 @@ export async function updateMyAd(event: APIGatewayProxyEventV2): Promise<APIGate
       descuentoEditado = normalizado.value;
     }
 
+    const effectiveEnd = end_date !== undefined ? end_date : existing.end_date;
+    if (!effectiveEnd) {
+      return errorResponse('La fecha de fin es obligatoria.', 400);
+    }
+    const effectiveEndDate = new Date(effectiveEnd);
+    const effectiveStartDate = new Date(start_date !== undefined ? start_date : existing.start_date);
+    if (isNaN(effectiveEndDate.getTime())) {
+      return errorResponse('La fecha de fin no es válida.', 400);
+    }
+    if (isNaN(effectiveStartDate.getTime())) {
+      return errorResponse('La fecha de inicio no es válida.', 400);
+    }
+    if (effectiveEndDate.getTime() < effectiveStartDate.getTime()) {
+      return errorResponse('La fecha de fin no puede ser anterior a la fecha de inicio.', 400);
+    }
+
     let finalImageUrl = existing.image_url;
     if (image_url && isBase64Image(image_url)) {
       finalImageUrl = await uploadImageToCloudinary(image_url, 'ads');
@@ -488,7 +520,7 @@ export async function updateMyAd(event: APIGatewayProxyEventV2): Promise<APIGate
         ...(button_text !== undefined && { action_text: button_text }),
         ...(finalImageUrl !== existing.image_url && { image_url: finalImageUrl }),
         ...(start_date !== undefined && { start_date: new Date(start_date) }),
-        ...(end_date !== undefined && { end_date: end_date ? new Date(end_date) : null }),
+        ...(end_date !== undefined && { end_date: effectiveEndDate }),
       },
     });
 
