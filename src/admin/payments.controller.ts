@@ -3,7 +3,8 @@ import { randomUUID } from 'crypto';
 import { getPrismaClient } from '../shared/prisma';
 import { successResponse, errorResponse, internalErrorResponse, paginatedResponse } from '../shared/response';
 import { logger } from '../shared/logger';
-import { CARD_METHODS, CHARGED_PAYMENT_STATUSES, DIRECT_PAYMENT_SOURCES, PAYOUT_TYPE_CLINIC } from '../shared/constants';
+import { isBase64Image, uploadReceiptToCloudinary } from '../shared/cloudinary';
+import { CARD_METHODS, CHARGED_PAYMENT_STATUSES, DIRECT_PAYMENT_SOURCES, PAYOUT_TYPE_CLINIC, PAYOUT_TYPE_DOCTOR } from '../shared/constants';
 
 function normalizePaymentStatus(status?: string | null, paidAt?: Date | null): 'pending' | 'paid' {
   if (paidAt) return 'paid';
@@ -51,6 +52,7 @@ async function getProviderPaymentsByCategory(
       prisma.payments.findMany({
         where,
         include: {
+          payouts: { select: { status: true, paid_at: true, receipt_url: true } },
           appointments: {
             include: {
               patients: {
@@ -106,7 +108,9 @@ async function getProviderPaymentsByCategory(
         commission: Number(payment.platform_fee || 0),
         gatewayFee: Number(payment.gateway_fee || 0),
         netAmount: Number(payment.provider_amount || 0),
-        status: normalizePaymentStatus(payment.status, payment.paid_at),
+        status: payment.payouts?.status === 'paid' ? 'paid' : 'pending',
+        payoutDate: payment.payouts?.paid_at?.toISOString() ?? null,
+        receiptUrl: payment.payouts?.receipt_url ?? null,
         paymentMethod: payment.payment_method || 'card',
         createdAt: payment.created_at?.toISOString(),
         source: 'admin',
@@ -278,36 +282,96 @@ export async function markDoctorPaymentsPaid(event: APIGatewayProxyEventV2): Pro
 
   try {
     const body = JSON.parse(event.body || '{}');
-    const { paymentIds } = body;
+    const { paymentIds, receiptImage } = body;
 
     if (!paymentIds || !Array.isArray(paymentIds) || paymentIds.length === 0) {
       return errorResponse('paymentIds es requerido y debe ser un array', 400);
     }
 
-    // Actualizar payments a 'paid'
-    const result = await prisma.payments.updateMany({
+    const pathParts = event.requestContext.http.path.split('/');
+    const pathProviderId = pathParts[pathParts.length - 2];
+
+    const eligible = await prisma.payments.findMany({
       where: {
         id: { in: paymentIds },
-        status: 'pending',
+        payout_id: null,
+        status: { notIn: ['REFUNDED', 'refunded', 'FAILED', 'failed', 'REFUND_REQUESTED'] },
+        OR: [
+          { paid_at: { not: null } },
+          { status: { in: CHARGED_PAYMENT_STATUSES } },
+        ],
       },
-      data: {
-        status: 'paid',
-        paid_at: new Date(),
+      select: {
+        id: true,
+        provider_amount: true,
+        created_at: true,
+        appointments: { select: { provider_id: true } },
       },
     });
 
-    // Calcular total pagado
-    const paidPayments = await prisma.payments.findMany({
-      where: { id: { in: paymentIds } },
-      select: { provider_amount: true },
+    if (eligible.length === 0) {
+      return errorResponse('Ninguno de los pagos seleccionados es elegible: ya fueron pagados al proveedor, no están cobrados o fueron reembolsados', 400);
+    }
+
+    const providerIds = new Set(eligible.map((p) => p.appointments?.provider_id));
+    if (providerIds.size !== 1) {
+      return errorResponse('Todos los pagos deben pertenecer al mismo proveedor', 400);
+    }
+    const providerId = eligible[0].appointments?.provider_id;
+    if (!providerId) {
+      return errorResponse('No se pudo determinar el proveedor de los pagos', 400);
+    }
+    if (pathProviderId && pathProviderId !== providerId) {
+      return errorResponse('Los pagos no pertenecen al proveedor indicado', 400);
+    }
+
+    if (!receiptImage || typeof receiptImage !== 'string' || !isBase64Image(receiptImage)) {
+      return errorResponse('Debes adjuntar el comprobante de pago (imagen).', 400);
+    }
+
+    const totalAmount = eligible.reduce((sum, p) => sum + Number(p.provider_amount || 0), 0);
+    const createdTimes = eligible
+      .map((p) => p.created_at?.getTime())
+      .filter((t): t is number => typeof t === 'number');
+    const periodStart = createdTimes.length ? new Date(Math.min(...createdTimes)) : null;
+    const periodEnd = createdTimes.length ? new Date(Math.max(...createdTimes)) : null;
+    const payoutId = randomUUID();
+
+    let receiptUrl: string;
+    try {
+      receiptUrl = await uploadReceiptToCloudinary(receiptImage);
+    } catch (uploadError: any) {
+      console.error('❌ [ADMIN] Error al subir comprobante:', uploadError.message);
+      logger.error('Error uploading payout receipt', uploadError);
+      return errorResponse('No se pudo subir el comprobante. Intenta de nuevo.', 500);
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.payouts.create({
+        data: {
+          id: payoutId,
+          provider_id: providerId,
+          total_amount: totalAmount,
+          payout_type: PAYOUT_TYPE_DOCTOR,
+          status: 'paid',
+          paid_at: new Date(),
+          period_start: periodStart,
+          period_end: periodEnd,
+          receipt_url: receiptUrl,
+        },
+      });
+      await tx.payments.updateMany({
+        where: { id: { in: eligible.map((p) => p.id) } },
+        data: { payout_id: payoutId },
+      });
     });
 
-    const totalAmount = paidPayments.reduce((sum, p) => sum + Number(p.provider_amount || 0), 0);
-
-    console.log(`✅ [ADMIN] ${result.count} pagos marcados como pagados`);
+    console.log(`✅ [ADMIN] ${eligible.length} pagos asociados al payout ${payoutId}`);
     return successResponse({
-      paidCount: result.count,
+      paidCount: eligible.length,
       totalAmount,
+      payoutId,
+      receiptUrl,
     });
   } catch (error: any) {
     console.error('❌ [ADMIN] Error al marcar pagos como pagados:', error.message);
@@ -715,12 +779,20 @@ export async function approveRefund(event: APIGatewayProxyEventV2): Promise<APIG
 
     // Cancelar el payout asociado si existe
     if (payment.payout_id) {
-      await prisma.payouts.update({
+      const linkedPayout = await prisma.payouts.findUnique({
         where: { id: payment.payout_id },
-        data: {
-          status: 'cancelled',
-        },
-      }).catch((err: any) => console.error('❌ [ADMIN-REFUND] Error al cancelar payout:', err.message));
+        select: { payout_type: true },
+      });
+      if (linkedPayout?.payout_type === PAYOUT_TYPE_DOCTOR) {
+        console.warn(`⚠️ [ADMIN-REFUND] El pago ${payment.id} pertenece al payout de médico ${payment.payout_id}; no se cancela el payout (agrupa varios pagos). Requiere ajuste manual.`);
+      } else {
+        await prisma.payouts.update({
+          where: { id: payment.payout_id },
+          data: {
+            status: 'cancelled',
+          },
+        }).catch((err: any) => console.error('❌ [ADMIN-REFUND] Error al cancelar payout:', err.message));
+      }
     }
 
     // Enviar correo de reembolso completado (asíncrono)

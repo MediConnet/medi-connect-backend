@@ -30,6 +30,26 @@ export async function uploadImageToCloudinary(
 }
 
 /**
+ * Sube un comprobante de transferencia. No usa el limite de 800x800 de
+ * uploadImageToCloudinary: una captura de la app del banco es alta y estrecha,
+ * y reducida a 800 px de alto los montos y numeros de cuenta dejan de leerse.
+ */
+export async function uploadReceiptToCloudinary(
+  image: string,
+  folder = "payout-receipts",
+): Promise<string> {
+  if (!image) throw new Error("No image provided");
+
+  const result = await cloudinary.uploader.upload(image, {
+    folder,
+    resource_type: "image",
+    transformation: [{ width: 2000, height: 2000, crop: "limit", quality: "auto:good" }],
+  });
+
+  return result.secure_url;
+}
+
+/**
  * Sube una imagen de perfil (avatar) a Cloudinary optimizada para 400x400 1:1.
  */
 export async function uploadAvatarToCloudinary(
