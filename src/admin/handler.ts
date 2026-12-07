@@ -1545,7 +1545,7 @@ async function approveAdRequest(event: APIGatewayProxyEventV2): Promise<APIGatew
     const destinoId = Object.values(destino.params)[0];
 
     await patientNotificationService.broadcast({
-      type: 'general',
+      type: 'sistema',
       title: pushTitle,
       body: pushBody,
       data: {
@@ -1700,7 +1700,7 @@ async function approveRequest(event: APIGatewayProxyEventV2): Promise<APIGateway
       mainBranch?.name ||
       "Un nuevo proveedor";
 
-    let type: any = "general";
+    let type: any = "sistema";
     let title = "¡Nuevo proveedor disponible! 🎉";
     let body = `${providerName} se ha unido a DOCALINK. Ya puedes consultar sus servicios y agendar con ellos.`;
 
