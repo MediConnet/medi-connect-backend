@@ -3,12 +3,7 @@ import { getPrismaClient } from '../shared/prisma';
 import { successResponse, errorResponse, internalErrorResponse, notFoundResponse, paginatedResponse } from '../shared/response';
 import { logger } from '../shared/logger';
 import { getAuthContext } from '../shared/auth';
-import { CHARGED_PAYMENT_STATUSES, DIRECT_PAYMENT_SOURCES } from '../shared/constants';
-
-function isChargedPayment(status?: string | null, paidAt?: Date | null): boolean {
-  if (paidAt) return true;
-  return !!status && CHARGED_PAYMENT_STATUSES.includes(status);
-}
+import { DIRECT_PAYMENT_SOURCES } from '../shared/constants';
 
 /**
  * GET /api/doctors/payments
@@ -54,6 +49,7 @@ export async function getDoctorPayments(event: APIGatewayProxyEventV2): Promise<
             : { in: DIRECT_PAYMENT_SOURCES },
       },
       include: {
+        payouts: { select: { status: true, receipt_url: true, paid_at: true } },
         appointments: {
           include: {
             patients: {
@@ -109,7 +105,7 @@ export async function getDoctorPayments(event: APIGatewayProxyEventV2): Promise<
       const amount = Number(payment.amount_total || 0);
       const commission = Number(payment.platform_fee || 0);
       const netAmount = Number(payment.provider_amount || amount - commission);
-      const isPaid = isChargedPayment(payment.status, payment.paid_at);
+      const isPaid = payment.payouts?.status === 'paid';
 
       return {
         id: payment.id,
@@ -122,6 +118,8 @@ export async function getDoctorPayments(event: APIGatewayProxyEventV2): Promise<
         status: isPaid ? 'paid' : 'pending',
         paymentMethod: payment.payment_method || 'card',
         createdAt: payment.created_at?.toISOString(),
+        receiptUrl: payment.payouts?.receipt_url ?? null,
+        payoutDate: payment.payouts?.paid_at?.toISOString() ?? null,
         source: 'admin' as const,
         clinicId: null,
         clinicName: null,
@@ -220,6 +218,7 @@ export async function getDoctorPaymentById(event: APIGatewayProxyEventV2): Promi
         },
       },
       include: {
+        payouts: { select: { status: true, receipt_url: true, paid_at: true } },
         appointments: {
           include: {
             patients: {
@@ -247,7 +246,7 @@ export async function getDoctorPaymentById(event: APIGatewayProxyEventV2): Promi
       const amount = Number(payment.amount_total || 0);
       const commission = Number(payment.platform_fee || 0);
       const netAmount = Number(payment.provider_amount || amount - commission);
-      const isPaid = isChargedPayment(payment.status, payment.paid_at);
+      const isPaid = payment.payouts?.status === 'paid';
 
       const response = {
         id: payment.id,
@@ -260,6 +259,8 @@ export async function getDoctorPaymentById(event: APIGatewayProxyEventV2): Promi
         status: isPaid ? 'paid' : 'pending',
         paymentMethod: payment.payment_method || 'card',
         createdAt: payment.created_at?.toISOString(),
+        receiptUrl: payment.payouts?.receipt_url ?? null,
+        payoutDate: payment.payouts?.paid_at?.toISOString() ?? null,
         source: 'admin' as const,
         clinicId: null,
         clinicName: null,
