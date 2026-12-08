@@ -1,5 +1,6 @@
 import { APIGatewayProxyEventV2, APIGatewayProxyResult } from "aws-lambda";
 import { randomUUID } from "crypto";
+import { ECUADOR_TZ, formatEcuadorDateLong, formatEcuadorTime } from "../shared/ecuador-time";
 import { addMinutes } from "date-fns";
 import { AuthContext, requireAuth } from "../shared/auth";
 import { logger } from "../shared/logger";
@@ -446,15 +447,8 @@ export async function createAppointment(
       }
 
       // Notificación push/in-app
-      const formattedDate = appointment.scheduled_for ? appointment.scheduled_for.toLocaleDateString("es-ES", {
-        weekday: "long",
-        day: "numeric",
-        month: "long",
-      }) : "";
-      const formattedTime = appointment.scheduled_for ? appointment.scheduled_for.toLocaleTimeString("es-ES", {
-        hour: "2-digit",
-        minute: "2-digit",
-      }) : "";
+      const formattedDate = appointment.scheduled_for ? formatEcuadorDateLong(appointment.scheduled_for) : "";
+      const formattedTime = appointment.scheduled_for ? formatEcuadorTime(appointment.scheduled_for) : "";
 
       const { patientNotificationService } = await import("../shared/patient-notification.service");
       patientNotificationService.create({
@@ -988,8 +982,8 @@ export async function cancelAppointment(
       const { sendEmail } = await import("../shared/email-adapter");
       const { generatePatientCancellationEmail } = await import("../shared/email");
       const scheduledDate = appointment.scheduled_for ? new Date(appointment.scheduled_for) : new Date();
-      const dateStr = scheduledDate.toLocaleDateString("es-EC", { year: "numeric", month: "long", day: "numeric" });
-      const timeStr = scheduledDate.toLocaleTimeString("es-EC", { hour: "2-digit", minute: "2-digit" });
+      const dateStr = scheduledDate.toLocaleDateString("es-EC", { timeZone: ECUADOR_TZ, year: "numeric", month: "long", day: "numeric" });
+      const timeStr = formatEcuadorTime(scheduledDate);
       sendEmail({
         to: aptPatient.users.email,
         subject: "Tu cita ha sido cancelada - DOCALINK",

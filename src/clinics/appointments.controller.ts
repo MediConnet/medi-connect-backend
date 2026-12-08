@@ -8,6 +8,7 @@ import { parseBody, updateAppointmentStatusClinicSchema, updateReceptionStatusSc
 import { notifyAppointmentCancelled, notifyAppointmentConfirmed } from '../shared/notifications';
 import { emitToUser } from '../shared/realtime';
 import { resolveClinicForAuthUser } from './clinic-context';
+import { formatEcuadorTime, ecuadorDayRangeUtc } from '../shared/ecuador-time';
 
 function formatEcuadorDate(date: Date): string {
   return new Intl.DateTimeFormat('fr-CA', {
@@ -15,15 +16,6 @@ function formatEcuadorDate(date: Date): string {
     year: 'numeric',
     month: '2-digit',
     day: '2-digit'
-  }).format(date);
-}
-
-function formatEcuadorTime(date: Date): string {
-  return new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'America/Guayaquil',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false
   }).format(date);
 }
 
@@ -485,16 +477,13 @@ export async function getTodayReception(event: APIGatewayProxyEventV2): Promise<
     }
 
     // Obtener citas de hoy
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const tomorrow = new Date(today);
-    tomorrow.setDate(tomorrow.getDate() + 1);
+    const todayRange = ecuadorDayRangeUtc(0);
 
     const where = {
       clinic_id: clinic.id,
       scheduled_for: {
-        gte: today,
-        lt: tomorrow,
+        gte: todayRange.start,
+        lte: todayRange.end,
       },
     };
 

@@ -1,5 +1,6 @@
 import { APIGatewayProxyEventV2, APIGatewayProxyResult } from "aws-lambda";
 import { randomBytes, randomUUID, createHash } from "crypto";
+import { ECUADOR_TZ, formatEcuadorDateLong, formatEcuadorTime } from "../shared/ecuador-time";
 import { AuthContext, requireAuth } from "../shared/auth";
 import { logger } from "../shared/logger";
 import { getPrismaClient } from "../shared/prisma";
@@ -67,15 +68,13 @@ export async function sendPaymentConfirmationEmailHelper(
     const isAestheticProvider = appointment.providers?.service_categories?.slug === "aesthetic";
     
     const formattedDate = appointment.scheduled_for ? appointment.scheduled_for.toLocaleDateString("es-ES", {
+      timeZone: ECUADOR_TZ,
       day: "numeric",
       month: "long",
       year: "numeric",
     }) : "";
-    
-    const formattedTime = appointment.scheduled_for ? appointment.scheduled_for.toLocaleTimeString("es-ES", {
-      hour: "2-digit",
-      minute: "2-digit",
-    }) : "";
+
+    const formattedTime = appointment.scheduled_for ? formatEcuadorTime(appointment.scheduled_for) : "";
 
     const { sendEmail } = await import("../shared/email-adapter");
     const { generatePaymentConfirmationEmail } = await import("../shared/email");
@@ -347,15 +346,8 @@ export async function processNuveiPayment(
       if (updatedApp.patient_id) {
         const formattedDoctorName = updatedApp.providers?.commercial_name || "Médico";
         const clinicName = updatedApp.clinics?.name || formattedDoctorName;
-        const formattedDate = updatedApp.scheduled_for ? updatedApp.scheduled_for.toLocaleDateString("es-ES", {
-          weekday: "long",
-          day: "numeric",
-          month: "long",
-        }) : "";
-        const formattedTime = updatedApp.scheduled_for ? updatedApp.scheduled_for.toLocaleTimeString("es-ES", {
-          hour: "2-digit",
-          minute: "2-digit",
-        }) : "";
+        const formattedDate = updatedApp.scheduled_for ? formatEcuadorDateLong(updatedApp.scheduled_for) : "";
+        const formattedTime = updatedApp.scheduled_for ? formatEcuadorTime(updatedApp.scheduled_for) : "";
 
         const { patientNotificationService } = await import("../shared/patient-notification.service");
         await patientNotificationService.create({

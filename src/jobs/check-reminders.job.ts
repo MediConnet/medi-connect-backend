@@ -3,52 +3,25 @@ import { patientNotificationService } from "../shared/patient-notification.servi
 import { getPrismaClient } from "../shared/prisma";
 import { pushNotificationService } from "../shared/push-notification.service";
 import { getRemindersFromCache, triggerCacheReload } from "./reminder-cache";
+import { formatEcuadorTime } from "../shared/ecuador-time";
+import { reminderStartMs, shouldFireReminder } from "./reminder-schedule";
+
+export { shouldFireReminder };
 
 export async function checkReminders() {
   const prisma = getPrismaClient();
 
-  // --- 1. OBTENER HORA ACTUAL EN ECUADOR ---
-  const now = new Date();
-  const hhMm = new Intl.DateTimeFormat("en-US", {
-    timeZone: "America/Guayaquil",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false
-  }).format(now);
-  const [currentHour, currentMinute] = hhMm.split(":").map(Number);
+  const nowMinuteMs = Math.floor(Date.now() / 60000) * 60000;
+  const nowLabel = formatEcuadorTime(new Date(nowMinuteMs));
 
-  const todayString = new Intl.DateTimeFormat("fr-CA", {
-    timeZone: "America/Guayaquil",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit"
-  }).format(now);
-
-  console.log(
-    `\n⏰ [CRON] Iniciando (Hora Ecuador: ${currentHour}:${currentMinute})`,
-  );
+  console.log(`\n⏰ [CRON] Iniciando (Hora Ecuador: ${nowLabel})`);
 
   try {
-    // Obtener los recordatorios activos desde la caché en memoria
     const cachedReminders = getRemindersFromCache();
 
-    // Filtrar en memoria aplicando exactamente la misma lógica que hacía el query de Postgres
-    const potentialReminders = cachedReminders.filter(record => {
-      const recordDate = new Date(record.time);
-      const recordMinute = recordDate.getUTCMinutes();
-      
-      if (recordMinute !== currentMinute) return false;
-      
-      const recordStartDateString = new Date(record.start_date).toISOString().split("T")[0];
-      
-      if (record.type === ReminderType.MEDICAMENTO) {
-        return recordStartDateString <= todayString;
-      } else if (record.type === ReminderType.CITA || record.type === ReminderType.GENERAL) {
-        return recordStartDateString === todayString;
-      }
-      
-      return false;
-    });
+    const potentialReminders = cachedReminders.filter((record) =>
+      shouldFireReminder(record, nowMinuteMs),
+    );
 
     if (potentialReminders.length === 0) {
       console.log("ℹ️ [CRON] Sin recordatorios para este minuto.");
@@ -63,62 +36,27 @@ export async function checkReminders() {
     let needsCacheReload = false;
 
     for (const record of potentialReminders) {
-      const { patient_id, title, note, push_token, id, type, frequency, time } =
+      const { patient_id, title, note, push_token, id, type, frequency } =
         record;
 
-      // El tiempo se guarda como digits UTC (ej: 10:00 AM -> 1970-01-01 10:00:00 UTC)
-      // Extraemos las horas y minutos directamente de la parte UTC para que coincidan con lo que el usuario guardó
-      const recordDate = new Date(time);
-      const recordHour = recordDate.getUTCHours();
-      const recordMinute = recordDate.getUTCMinutes();
+      const startMs = reminderStartMs(record);
+      const appointmentLabel = formatEcuadorTime(new Date(startMs));
 
-      console.log(
-        `   🔎 ID ${id} | Hora Recordatorio: ${recordHour}:${recordMinute} vs Hora Actual: ${currentHour}:${currentMinute}`,
-      );
+      console.log(`   🔎 ID ${id} | Hora Recordatorio: ${appointmentLabel} vs Hora Actual: ${nowLabel}`);
 
-      let shouldNotify = false;
       let notifTitle = "";
-      let notifBody = "";
+      let notifBody = note ? `${title}\n${note}` : title;
 
-      // Solo procesar si el minuto coincide exactamente (el filter ya lo hace, pero por seguridad)
-      if (recordMinute !== currentMinute) continue;
-
-      // === LÓGICA MEDICAMENTOS ===
       if (type === ReminderType.MEDICAMENTO) {
-        const freq = frequency || 8;
-        // Calculamos la diferencia de horas
-        let diffHours = currentHour - recordHour;
-        if (diffHours < 0) diffHours += 24;
-
-        // Suena si la diferencia es múltiplo de la frecuencia
-        if (diffHours % freq === 0) {
-          shouldNotify = true;
-          notifTitle = "💊 Hora de tu medicamento";
-          notifBody = note ? `${title}\n${note}` : title;
-        }
-      }
-
-      // === LÓGICA CITAS / GENERAL ===
-      else if (type === ReminderType.CITA || type === ReminderType.GENERAL) {
+        notifTitle = `💊 Hora de tu medicamento (${nowLabel})`;
+      } else {
         const hoursBefore = frequency || 0;
-        
-        // El recordatorio de cita suena 'hoursBefore' horas antes de la hora de la cita (recordHour)
-        let targetNotificationHour = recordHour - hoursBefore;
-        if (targetNotificationHour < 0) targetNotificationHour += 24;
-
-        if (currentHour === targetNotificationHour) {
-          shouldNotify = true;
-
-          const timeText =
-            hoursBefore > 0 ? `en ${hoursBefore} horas` : "ahora";
-
-          notifTitle = `📅 Recordatorio de Cita (${timeText})`;
-          notifBody = note ? `${title}\n${note}` : title;
-        }
+        notifTitle = `📅 Recordatorio: ${title}`;
+        notifBody = `Es a las ${appointmentLabel}${hoursBefore > 0 ? ` (en ${hoursBefore} h)` : ""}${note ? `\n${note}` : ""}`;
       }
 
       // === ENVIAR ===
-      if (shouldNotify) {
+      {
         const notificationType =
           type === ReminderType.MEDICAMENTO ? "farmacia" : "cita";
 

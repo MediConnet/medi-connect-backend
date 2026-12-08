@@ -1,5 +1,6 @@
 import { APIGatewayProxyEventV2, APIGatewayProxyResult } from 'aws-lambda';
 import { randomUUID } from 'crypto';
+import { ECUADOR_TZ, formatEcuadorTime } from '../shared/ecuador-time';
 import { getPrismaClient } from '../shared/prisma';
 import { successResponse, errorResponse, internalErrorResponse, paginatedResponse } from '../shared/response';
 import { logger } from '../shared/logger';
@@ -801,8 +802,8 @@ export async function approveRefund(event: APIGatewayProxyEventV2): Promise<APIG
       const { sendEmail } = await import('../shared/email-adapter');
       const { generateRefundCompletedEmail } = await import('../shared/email');
       const scheduledDate = payment.appointments?.scheduled_for ? new Date(payment.appointments.scheduled_for) : new Date();
-      const dateStr = scheduledDate.toLocaleDateString("es-EC", { year: "numeric", month: "long", day: "numeric" });
-      const timeStr = scheduledDate.toLocaleTimeString("es-EC", { hour: "2-digit", minute: "2-digit" });
+      const dateStr = scheduledDate.toLocaleDateString("es-EC", { timeZone: ECUADOR_TZ, year: "numeric", month: "long", day: "numeric" });
+      const timeStr = formatEcuadorTime(scheduledDate);
 
       sendEmail({
         to: aptPatient.users.email,

@@ -2,6 +2,7 @@ import { getPrismaClient } from "../shared/prisma";
 import { logger } from "../shared/logger";
 import { patientNotificationService } from "../shared/patient-notification.service";
 import { emitToUser, emitToClinic } from "../shared/realtime";
+import { formatEcuadorDateLong, formatEcuadorTime } from "../shared/ecuador-time";
 
 /**
  * Job to scan upcoming appointments, send push notifications at 48h, 24h, 2h thresholds,
@@ -53,15 +54,8 @@ export async function checkAppointmentReminders(): Promise<void> {
       const clinicName = app.clinics?.name || doctorName;
 
       // Usar formateo local
-      const formattedDate = app.scheduled_for.toLocaleDateString("es-ES", {
-        weekday: "long",
-        day: "numeric",
-        month: "long",
-      });
-      const formattedTime = app.scheduled_for.toLocaleTimeString("es-ES", {
-        hour: "2-digit",
-        minute: "2-digit",
-      });
+      const formattedDate = formatEcuadorDateLong(app.scheduled_for);
+      const formattedTime = formatEcuadorTime(app.scheduled_for);
 
       // ---- 48H REMINDER ----
       if (diffHours <= 48 && diffHours > 24 && !app.reminder_48h_sent) {

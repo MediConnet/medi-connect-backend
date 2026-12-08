@@ -1,6 +1,7 @@
 import { getPrismaClient } from '../shared/prisma';
 import { logger } from '../shared/logger';
 import { sendEmailToPatient, formatDate, formatTime } from '../shared/notifications';
+import { ecuadorDayRangeUtc } from '../shared/ecuador-time';
 
 /**
  * Job para enviar recordatorios de citas 24 horas antes
@@ -16,14 +17,9 @@ export async function sendAppointmentReminders(): Promise<void> {
   
   try {
     // Calcular fecha de mañana
-    const tomorrow = new Date();
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    tomorrow.setHours(0, 0, 0, 0);
-    
-    const tomorrowEnd = new Date(tomorrow);
-    tomorrowEnd.setHours(23, 59, 59, 999);
-    
-    console.log(`📅 [JOBS] Buscando citas para: ${tomorrow.toISOString().split('T')[0]}`);
+    const { start: tomorrow, end: tomorrowEnd } = ecuadorDayRangeUtc(1);
+
+    console.log(`📅 [JOBS] Buscando citas para: ${tomorrow.toISOString()} - ${tomorrowEnd.toISOString()}`);
     
     // Buscar citas confirmadas para mañana
     const appointments = await prisma.appointments.findMany({
