@@ -5,6 +5,7 @@ import { logger } from '../shared/logger';
 import { getPrismaClient } from '../shared/prisma';
 import { errorResponse, internalErrorResponse, successResponse } from '../shared/response';
 import { getProfile } from './profile.controller';
+import { ecuadorDayRangeUtc } from '../shared/ecuador-time';
 
 // GET /api/clinics/dashboard
 export async function getDashboard(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyResult> {
@@ -69,10 +70,7 @@ export async function getDashboard(event: APIGatewayProxyEventV2): Promise<APIGa
     }
 
     // Obtener estadísticas
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const tomorrow = new Date(today);
-    tomorrow.setDate(tomorrow.getDate() + 1);
+    const todayRange = ecuadorDayRangeUtc(0);
 
     const [
       totalDoctors,
@@ -102,8 +100,8 @@ export async function getDashboard(event: APIGatewayProxyEventV2): Promise<APIGa
         where: {
           clinic_id: clinic.id,
           scheduled_for: {
-            gte: today,
-            lt: tomorrow,
+            gte: todayRange.start,
+            lte: todayRange.end,
           },
         },
       }),

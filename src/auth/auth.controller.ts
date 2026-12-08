@@ -1,3 +1,4 @@
+import { ECUADOR_TZ } from "../shared/ecuador-time";
 import {
   ChangePasswordCommand,
   CognitoIdentityProviderClient,
@@ -2101,8 +2102,8 @@ export async function resetPassword(
       }
 
       const now = new Date();
-      const date = now.toLocaleDateString('es-EC', { day: 'numeric', month: 'long', year: 'numeric' });
-      const time = now.toLocaleTimeString('es-EC', { hour: '2-digit', minute: '2-digit', hour12: true });
+      const date = now.toLocaleDateString('es-EC', { timeZone: ECUADOR_TZ, day: 'numeric', month: 'long', year: 'numeric' });
+      const time = now.toLocaleTimeString('es-EC', { timeZone: ECUADOR_TZ, hour: '2-digit', minute: '2-digit', hour12: true });
       const device = getDeviceInfo(event);
 
       sendEmail({

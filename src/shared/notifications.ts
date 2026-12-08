@@ -4,6 +4,7 @@ import { logger } from './logger';
 import { sendEmail, generateDoctorNewAppointmentEmail, generateClinicNewAppointmentEmail, generatePatientNewAppointmentEmail, generatePatientReminderEmail, generateDoctorCancellationEmail, generatePatientCancellationEmail } from './email';
 import { emitToClinic } from './realtime';
 import { patientNotificationService } from './patient-notification.service';
+import { ecuadorDateParts, ecuadorDayRangeUtc } from './ecuador-time';
 
 export interface AppointmentNotificationData {
   appointment_id: string;
@@ -342,15 +343,10 @@ export async function notifyAppointmentConfirmed(
     
     // Si la cita es para mañana, también enviar recordatorio inmediatamente
     if (appointmentDate) {
-      const tomorrow = new Date();
-      tomorrow.setDate(tomorrow.getDate() + 1);
-      tomorrow.setHours(0, 0, 0, 0);
-      
-      const appointmentDay = new Date(appointmentDate);
-      appointmentDay.setHours(0, 0, 0, 0);
-      
+      const tomorrowRange = ecuadorDayRangeUtc(1);
+
       // Si la cita es para mañana, enviar recordatorio
-      if (appointmentDay.getTime() === tomorrow.getTime()) {
+      if (appointmentDate >= tomorrowRange.start && appointmentDate <= tomorrowRange.end) {
         if (patient?.users?.email) {
           const patientEmail = patient.users.email;
           console.log(`📧 [NOTIFICATIONS] Cita es para mañana, enviando recordatorio a: ${patientEmail}`);
@@ -512,17 +508,16 @@ export async function notifyNewAppointment(
 // Helpers
 export function formatDate(date: Date | null | undefined): string {
   if (!date) return '';
-  const d = new Date(date);
+  const { y, m, d } = ecuadorDateParts(new Date(date));
   const days = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
   const months = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
-  return `${days[d.getDay()]}, ${d.getDate()} de ${months[d.getMonth()]} de ${d.getFullYear()}`;
+  const weekday = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  return `${days[weekday]}, ${d} de ${months[m - 1]} de ${y}`;
 }
 
 export function formatTime(date: Date | null | undefined): string {
   if (!date) return '';
-  const d = new Date(date);
-  const hours = d.getHours();
-  const minutes = d.getMinutes();
+  const { hh: hours, mm: minutes } = ecuadorDateParts(new Date(date));
   const ampm = hours >= 12 ? 'PM' : 'AM';
   const displayHours = hours % 12 || 12;
   return `${String(displayHours).padStart(2, '0')}:${String(minutes).padStart(2, '0')} ${ampm}`;

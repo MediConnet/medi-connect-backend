@@ -297,7 +297,7 @@ function generateEmailTemplateBase(options: {
                     </td>
                     <td width="50%" align="center" style="padding-left: 10px;">
                       <span style="font-size: 24px; display: block; margin-bottom: 10px;">✉️</span>
-                      <p style="margin: 0; font-size: 13px; color: #64748b; font-family: Arial, sans-serif;">Escríbenos a<br><a href="mailto:docalink1@gmail.com" style="color: ${primaryColor}; font-weight: 600; text-decoration: none;">docalink1@gmail.com</a></p>
+                      <p style="margin: 0; font-size: 13px; color: #64748b; font-family: Arial, sans-serif;">Escríbenos a<br><a href="mailto:contacto@docalink.com" style="color: ${primaryColor}; font-weight: 600; text-decoration: none;">contacto@docalink.com</a></p>
                     </td>
                   </tr>
                 </table>
@@ -330,7 +330,7 @@ function generateEmailTemplateBase(options: {
                       Tu salud, conectada<br>en un solo lugar.
                     </td>
                     <td align="right" style="font-family: Arial, sans-serif; font-size: 10px; opacity: 0.8;">
-                      Soporte:<br>docalink1@gmail.com
+                      Soporte:<br>contacto@docalink.com
                     </td>
                   </tr>
                 </table>

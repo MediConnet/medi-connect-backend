@@ -7,6 +7,7 @@ import { getPrismaClient } from '../shared/prisma';
 import { errorResponse, internalErrorResponse, notFoundResponse, paginatedResponse, successResponse } from '../shared/response';
 import { parseBody } from '../shared/validators';
 import { SLUG_TO_LABEL_ES } from '../shared/constants';
+import { formatEcuadorDateTimeText } from '../shared/ecuador-time';
 import { createPharmacyChain, deletePharmacyChain, getPharmacyChains, updatePharmacyChain } from './pharmacy-chains.controller';
 import { getAdminAds, createAdminAd, updateAdminAd, deleteAdminAd, toggleAdminAd } from './ads.controller';
 import {
@@ -433,13 +434,8 @@ async function compileRecentActivity(prisma: any, limitCount: number = 5): Promi
 
     const formatSpanishDate = (dateInput: Date | string | null): string => {
       if (!dateInput) return '';
-      const date = new Date(dateInput);
-      const day = date.getDate();
-      const month = date.toLocaleDateString("es-ES", { month: "long" });
-      const year = date.getFullYear();
-      const hours = String(date.getHours()).padStart(2, '0');
-      const minutes = String(date.getMinutes()).padStart(2, '0');
-      return `${day} de ${month} de ${year} a las ${hours}:${minutes}`;
+      // Hora de Ecuador: el servidor corre en UTC.
+      return formatEcuadorDateTimeText(new Date(dateInput));
     };
 
     const activities: any[] = [];
@@ -1379,13 +1375,8 @@ async function getActivity(event: APIGatewayProxyEventV2): Promise<APIGatewayPro
     // Función auxiliar para formatear fechas al español
     const formatSpanishDate = (dateInput: Date | string | null): string => {
       if (!dateInput) return '';
-      const date = new Date(dateInput);
-      const day = date.getDate();
-      const month = date.toLocaleDateString("es-ES", { month: "long" });
-      const year = date.getFullYear();
-      const hours = String(date.getHours()).padStart(2, '0');
-      const minutes = String(date.getMinutes()).padStart(2, '0');
-      return `${day} de ${month} de ${year} a las ${hours}:${minutes}`;
+      // Hora de Ecuador: el servidor corre en UTC.
+      return formatEcuadorDateTimeText(new Date(dateInput));
     };
 
     const activities: any[] = [];
