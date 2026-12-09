@@ -1512,11 +1512,6 @@ async function approveAdRequest(event: APIGatewayProxyEventV2): Promise<APIGatew
   try {
     const { patientNotificationService } = await import('../shared/patient-notification.service');
     
-    // El título del push será el badge (ej. "Primera Cita") o el título del anuncio
-    const pushTitle = updatedAd.badge_text || updatedAd.title || '¡Nuevo anuncio disponible! 🎉';
-    // El cuerpo será el título (ej. "20% descuento") o la descripción
-    const pushBody = updatedAd.title || updatedAd.subtitle || 'Revisa las últimas promociones en la app.';
-    
     // El destino se resuelve con la categoria y las sucursales actuales del
     // proveedor, igual que en /api/public/ads: target_screen y target_id se
     // guardaron al crear el anuncio y pueden estar obsoletos o apuntar al
@@ -1540,6 +1535,41 @@ async function approveAdRequest(event: APIGatewayProxyEventV2): Promise<APIGatew
     const startDate = toDateStr(updatedAd.start_date);
     const endDate = toDateStr(updatedAd.end_date);
     const serviceLabel = categorySlug ? SLUG_TO_LABEL_ES[categorySlug] || categorySlug : null;
+
+    // Texto de la push. El titulo de un anuncio de proveedor es solo la cifra
+    // del descuento ("15"), y el badge es una etiqueta corta ("Primera Cita"):
+    // mandados tal cual no se entendia que era una promocion ni de quien.
+    const { parseDiscountPercent } = await import('../shared/ad-discount');
+    const porcentaje = parseDiscountPercent(updatedAd.title);
+    const nombreProveedor = proveedorAnuncio?.commercial_name?.trim();
+    const etiqueta = updatedAd.badge_text?.trim();
+    const descripcion = updatedAd.subtitle?.trim();
+
+    let pushTitle: string;
+    if (porcentaje > 0) {
+      pushTitle = nombreProveedor
+        ? `🎉 ${porcentaje}% de descuento en ${nombreProveedor}`
+        : `🎉 ${porcentaje}% de descuento`;
+    } else {
+      pushTitle = `🎉 ${updatedAd.title?.trim() || etiqueta || "Nueva promoción"}`;
+    }
+
+    // En los anuncios del admin el titulo ya va arriba: no repetir la etiqueta.
+    // El mensaje completo no pasa de ~150 caracteres: en la pantalla de bloqueo
+    // un texto largo se ve como un bloque recortado. La descripcion entera se
+    // lee en la ficha del anuncio al tocar la notificacion.
+    const CIERRE = "Toca para ver la promoción.";
+    const MAX_BODY = 150;
+    let detalle = etiqueta && descripcion ? `${etiqueta}: ${descripcion}` : descripcion || etiqueta || "";
+    const maxDetalle = MAX_BODY - CIERRE.length - 1;
+    if (detalle.length > maxDetalle) {
+      const corte = detalle.slice(0, maxDetalle - 1);
+      const ultimoEspacio = corte.lastIndexOf(" ");
+      detalle = `${(ultimoEspacio > maxDetalle * 0.6 ? corte.slice(0, ultimoEspacio) : corte).replace(/[\s.,;:!?-]+$/, "")}…`;
+    } else if (detalle && !/[.!?…]$/.test(detalle)) {
+      detalle += ".";
+    }
+    const pushBody = detalle ? `${detalle} ${CIERRE}` : CIERRE;
 
     await patientNotificationService.broadcast({
       type: 'sistema',

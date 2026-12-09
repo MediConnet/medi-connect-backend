@@ -170,6 +170,16 @@ export async function createAdRequest(event: APIGatewayProxyEventV2): Promise<AP
       return errorResponse('Faltan campos obligatorios.', 400);
     }
 
+    if (String(badge_text).trim().length > 30) {
+      return errorResponse('La etiqueta del anuncio puede tener como máximo 30 caracteres.', 400);
+    }
+    if (String(description).trim().length > 200) {
+      return errorResponse('La descripción puede tener como máximo 200 caracteres.', 400);
+    }
+    if (String(button_text).trim().length > 30) {
+      return errorResponse('El texto del botón puede tener como máximo 30 caracteres.', 400);
+    }
+
     if (!end_date) {
       return errorResponse('La fecha de fin es obligatoria.', 400);
     }
@@ -215,10 +225,10 @@ export async function createAdRequest(event: APIGatewayProxyEventV2): Promise<AP
       data: {
         id: randomUUID(),
         provider_id: provider.id,
-        badge_text,
+        badge_text: String(badge_text).trim(),
         title: descuento.value,
-        subtitle: description,
-        action_text: button_text,
+        subtitle: String(description).trim(),
+        action_text: String(button_text).trim(),
         image_url: finalImageUrl,
         start_date: new Date(start_date),
         end_date: new Date(end_date),
@@ -476,6 +486,16 @@ export async function updateMyAd(event: APIGatewayProxyEventV2): Promise<APIGate
     const body = JSON.parse(event.body || '{}');
     const { badge_text, discount_title, description, button_text, image_url, start_date, end_date } = body;
 
+    if (badge_text !== undefined && String(badge_text).trim().length > 30) {
+      return errorResponse('La etiqueta del anuncio puede tener como máximo 30 caracteres.', 400);
+    }
+    if (description !== undefined && String(description).trim().length > 200) {
+      return errorResponse('La descripción puede tener como máximo 200 caracteres.', 400);
+    }
+    if (button_text !== undefined && String(button_text).trim().length > 30) {
+      return errorResponse('El texto del botón puede tener como máximo 30 caracteres.', 400);
+    }
+
     let descuentoEditado: string | undefined;
     if (discount_title !== undefined) {
       const normalizado = normalizeDiscountTitle(discount_title);
@@ -514,10 +534,10 @@ export async function updateMyAd(event: APIGatewayProxyEventV2): Promise<APIGate
     const updated = await prisma.provider_ads.update({
       where: { id },
       data: {
-        ...(badge_text !== undefined && { badge_text }),
+        ...(badge_text !== undefined && { badge_text: String(badge_text).trim() }),
         ...(descuentoEditado !== undefined && { title: descuentoEditado }),
-        ...(description !== undefined && { subtitle: description }),
-        ...(button_text !== undefined && { action_text: button_text }),
+        ...(description !== undefined && { subtitle: String(description).trim() }),
+        ...(button_text !== undefined && { action_text: String(button_text).trim() }),
         ...(finalImageUrl !== existing.image_url && { image_url: finalImageUrl }),
         ...(start_date !== undefined && { start_date: new Date(start_date) }),
         ...(end_date !== undefined && { end_date: effectiveEndDate }),
