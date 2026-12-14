@@ -2,6 +2,7 @@ import { APIGatewayProxyEventV2, APIGatewayProxyResult } from "aws-lambda";
 import { enum_verification } from "../generated/prisma/client";
 import { AuthContext, requireAuth } from "../shared/auth";
 import { formatSmartSchedule } from "../shared/helpers/scheduleFormatter";
+import { splitExamDescription } from "./exams.controller";
 import { getPrismaClient } from "../shared/prisma";
 import {
   errorResponse,
@@ -207,6 +208,11 @@ export async function getLaboratoryById(
     if (!mainBranch)
       return errorResponse("Laboratorio sin sucursales activas", 404);
 
+    prisma.providers.update({
+      where: { id: provider.id },
+      data: { profile_views: { increment: 1 } },
+    }).catch((err: any) => console.error("Error incrementing profile_views:", err));
+
     const schedules = mainBranch.provider_schedules || [];
     const horario = formatSmartSchedule(schedules);
     const cityName = (mainBranch as any).cities?.name || "";
@@ -219,7 +225,7 @@ export async function getLaboratoryById(
       direccion: mainBranch.address_text || "",
       ciudad: cityName,
       telefono: mainBranch.phone_contact || "",
-      whatsapp: mainBranch.phone_contact || "",
+      whatsapp: mainBranch.whatsapp_contact || mainBranch.phone_contact || "",
       email: mainBranch.email_contact || "",
       codigoPostal: "",
       calificacion: mainBranch.rating_cache
@@ -234,12 +240,16 @@ export async function getLaboratoryById(
       google_maps_url: mainBranch.google_maps_url || undefined,
 
       servicios: [],
-      examenes: provider.provider_catalog.map((exam) => ({
-        id: exam.id,
-        nombre: exam.name || "",
-        descripcion: exam.description,
-        precio: exam.price ? parseFloat(exam.price.toString()) : 0,
-      })),
+      examenes: provider.provider_catalog.map((exam) => {
+        const parts = splitExamDescription(exam.description);
+        return {
+          id: exam.id,
+          nombre: exam.name || "",
+          descripcion: parts.description,
+          preparacion: parts.preparation,
+          precio: exam.price ? parseFloat(exam.price.toString()) : 0,
+        };
+      }),
       createdAt: new Date(),
       updatedAt: new Date(),
     });
@@ -275,9 +285,7 @@ export async function getLaboratoryDashboard(
     const provider = await prisma.providers.findFirst({
       where: { user_id: authContext.user.id },
       include: {
-        provider_branches: {
-          where: { is_active: true },
-        },
+        provider_branches: true,
         provider_catalog: { where: { is_available: true }, take: 10 },
         appointments: {
           take: 10,
@@ -312,14 +320,38 @@ export async function getLaboratoryDashboard(
       where: { provider_id: provider.id, status: "COMPLETED" },
     });
 
+    const reviewsAgg = await prisma.reviews.aggregate({
+      where: { provider_branches: { provider_id: provider.id } },
+      _avg: { rating: true },
+      _count: { _all: true },
+    });
+
+    const recentReviews = await prisma.reviews.findMany({
+      where: { provider_branches: { provider_id: provider.id } },
+      include: { patients: { select: { full_name: true } } },
+      orderBy: { created_at: "desc" },
+      take: 5,
+    });
+
     return successResponse({
+      reviews: reviewsAgg._count._all,
+      reviewsList: recentReviews.map((r) => ({
+        id: r.id,
+        userName: r.patients?.full_name || "Paciente",
+        rating: r.rating ?? 0,
+        comment: r.comment || "",
+        date: r.created_at ? r.created_at.toISOString() : new Date().toISOString(),
+      })),
+      visits: provider.profile_views ?? 0,
+      contacts: provider.contact_clicks ?? 0,
+      rating: Number(Number(reviewsAgg._avg.rating || 0).toFixed(2)),
       laboratory: {
         id: provider.id,
         name: mainBranch.name || provider.commercial_name || "Laboratorio",
         description: provider.description,
         address: mainBranch?.address_text || "",
         phone: mainBranch?.phone_contact || "",
-        whatsapp: mainBranch?.phone_contact || "",
+        whatsapp: mainBranch?.whatsapp_contact || mainBranch?.phone_contact || "",
       },
       stats: { totalAppointments, pendingAppointments, completedAppointments },
       recentAppointments: provider.appointments.map((apt) => ({

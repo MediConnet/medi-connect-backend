@@ -26,7 +26,7 @@ const normalizeText = (text: string | null | undefined): string => {
 /**
  * Función Helper para mapear el objeto de base de datos al formato del frontend.
  */
-function mapDoctorData(doctor: any) {
+function mapDoctorData(doctor: any, fallbackBranchId: string = "") {
   const mainBranch =
     doctor.provider_branches.find((b: any) => b.is_main) ||
     doctor.provider_branches[0];
@@ -66,7 +66,7 @@ function mapDoctorData(doctor: any) {
 
   return {
     id: doctor.id,
-    branchId: mainBranch?.id || clinicData?.id || "",
+    branchId: mainBranch?.id || fallbackBranchId || "",
     nombre: doctor.commercial_name || "",
     apellido: "",
 
@@ -108,6 +108,26 @@ function mapDoctorData(doctor: any) {
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };
+}
+
+async function getFallbackBranchIds(
+  prisma: ReturnType<typeof getPrismaClient>,
+  doctors: any[],
+): Promise<Map<string, string>> {
+  const result = new Map<string, string>();
+  const missing = doctors
+    .filter((d) => !d.provider_branches || d.provider_branches.length === 0)
+    .map((d) => d.id as string);
+  if (missing.length === 0) return result;
+  const branches = await prisma.provider_branches.findMany({
+    where: { provider_id: { in: missing } },
+    orderBy: [{ is_active: "desc" }, { is_main: "desc" }],
+    select: { id: true, provider_id: true },
+  });
+  for (const b of branches) {
+    if (b.provider_id && !result.has(b.provider_id)) result.set(b.provider_id, b.id);
+  }
+  return result;
 }
 
 // --- CONTROLLERS ---
@@ -296,7 +316,10 @@ export async function getAllDoctors(
       });
     }
 
-    const formattedDoctors = filteredDoctors.map(mapDoctorData);
+    const fallbackBranchIds = await getFallbackBranchIds(prisma, filteredDoctors);
+    const formattedDoctors = filteredDoctors.map((d) =>
+      mapDoctorData(d, fallbackBranchIds.get(d.id) || ""),
+    );
 
     console.log(
       `✅ [PUBLIC DOCTORS] Retornando ${filteredDoctors.length} de ${total} doctores.`,
@@ -409,7 +432,8 @@ export async function getDoctorById(
       data: { profile_views: { increment: 1 } },
     }).catch(err => console.error("❌ Error incrementing profile_views:", err));
 
-    const formattedDoctor = mapDoctorData(doctor);
+    const fallbackBranchIds = await getFallbackBranchIds(prisma, [doctor]);
+    const formattedDoctor = mapDoctorData(doctor, fallbackBranchIds.get(doctor.id) || "");
 
     const response = successResponse(formattedDoctor, 200, event);
     if (response.headers) {

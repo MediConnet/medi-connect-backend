@@ -103,7 +103,6 @@ export async function getProfile(event: APIGatewayProxyEventV2): Promise<APIGate
           },
         },
         provider_branches: {
-          where: { is_active: true },
           orderBy: [{ is_main: "desc" }],
           include: {
             provider_schedules: { orderBy: { day_of_week: "asc" } },
@@ -127,7 +126,7 @@ export async function getProfile(event: APIGatewayProxyEventV2): Promise<APIGate
       preview_images: mainBranch?.preview_images || [],
       address: mainBranch?.address_text ?? "",
       phone: mainBranch?.phone_contact ?? "",
-      whatsapp: mainBranch?.phone_contact ?? "",
+      whatsapp: mainBranch?.whatsapp_contact ?? mainBranch?.phone_contact ?? "",
       latitude: mainBranch?.latitude != null ? Number(mainBranch.latitude) : null,
       longitude: mainBranch?.longitude != null ? Number(mainBranch.longitude) : null,
       google_maps_url: mainBranch?.google_maps_url ?? null,
@@ -180,7 +179,6 @@ export async function updateProfile(event: APIGatewayProxyEventV2): Promise<APIG
       },
       include: {
         provider_branches: {
-          where: { is_active: true },
           orderBy: [{ is_main: "desc" }],
           take: 1,
         },
@@ -270,7 +268,10 @@ export async function updateProfile(event: APIGatewayProxyEventV2): Promise<APIG
       if (uploadedPreviewImages !== undefined) branchData.preview_images = uploadedPreviewImages;
       if (body.address !== undefined) branchData.address_text = body.address;
       if (body.phone !== undefined) branchData.phone_contact = body.phone;
-      if (body.whatsapp !== undefined) branchData.phone_contact = body.whatsapp;
+      if (body.whatsapp !== undefined) {
+        branchData.whatsapp_contact = body.whatsapp;
+        if (body.phone === undefined && !mainBranch.phone_contact) branchData.phone_contact = body.whatsapp;
+      }
       if (body.latitude !== undefined) branchData.latitude = body.latitude;
       if (body.longitude !== undefined) branchData.longitude = body.longitude;
       if (body.google_maps_url !== undefined) branchData.google_maps_url = body.google_maps_url === "" ? null : body.google_maps_url;
@@ -311,7 +312,6 @@ export async function updateProfile(event: APIGatewayProxyEventV2): Promise<APIG
           },
         },
         provider_branches: {
-          where: { is_active: true },
           orderBy: [{ is_main: "desc" }],
           take: 1,
           include: { provider_schedules: { orderBy: { day_of_week: "asc" } } },
@@ -331,7 +331,7 @@ export async function updateProfile(event: APIGatewayProxyEventV2): Promise<APIG
       preview_images: upBranch?.preview_images || [],
       address: upBranch?.address_text ?? "",
       phone: upBranch?.phone_contact ?? "",
-      whatsapp: upBranch?.phone_contact ?? "",
+      whatsapp: upBranch?.whatsapp_contact ?? upBranch?.phone_contact ?? "",
       latitude: upBranch?.latitude != null ? Number(upBranch.latitude) : null,
       longitude: upBranch?.longitude != null ? Number(upBranch.longitude) : null,
       google_maps_url: upBranch?.google_maps_url ?? null,

@@ -99,7 +99,7 @@ export async function getBranches(event: APIGatewayProxyEventV2): Promise<APIGat
       address: branch.address_text || '',
       openingHours: branch.opening_hours_text || '',
       phone: branch.phone_contact || '',
-      whatsapp: branch.phone_contact || '',
+      whatsapp: branch.whatsapp_contact || branch.phone_contact || '',
       hasHomeDelivery: branch.has_delivery ?? false,
       isActive: branch.is_active ?? false,
       imageUrl: branch.image_url || null,
@@ -173,6 +173,7 @@ export async function createBranch(event: APIGatewayProxyEventV2): Promise<APIGa
         address_text: body.address || null,
         opening_hours_text: body.openingHours || null,
         phone_contact: body.phone || body.whatsapp || null,
+        whatsapp_contact: body.whatsapp || null,
         has_delivery: body.hasHomeDelivery ?? false,
         is_active: body.isActive ?? true,
         is_main: false,
@@ -191,7 +192,7 @@ export async function createBranch(event: APIGatewayProxyEventV2): Promise<APIGa
       address: newBranch.address_text || '',
       openingHours: newBranch.opening_hours_text || '',
       phone: newBranch.phone_contact || '',
-      whatsapp: newBranch.phone_contact || '',
+      whatsapp: newBranch.whatsapp_contact || newBranch.phone_contact || '',
       hasHomeDelivery: newBranch.has_delivery ?? false,
       isActive: newBranch.is_active ?? false,
       imageUrl: newBranch.image_url || null,
@@ -265,8 +266,14 @@ export async function updateBranch(event: APIGatewayProxyEventV2): Promise<APIGa
     if (body.name !== undefined) updateData.name = body.name;
     if (body.address !== undefined) updateData.address_text = body.address;
     if (body.openingHours !== undefined) updateData.opening_hours_text = body.openingHours;
-    if (body.phone !== undefined || body.whatsapp !== undefined) {
-      updateData.phone_contact = body.whatsapp || body.phone || existingBranch.phone_contact;
+    if (body.phone !== undefined) {
+      updateData.phone_contact = body.phone || body.whatsapp || null;
+    }
+    if (body.whatsapp !== undefined) {
+      updateData.whatsapp_contact = body.whatsapp || null;
+      if (body.phone === undefined && !existingBranch.phone_contact) {
+        updateData.phone_contact = body.whatsapp || null;
+      }
     }
     if (body.hasHomeDelivery !== undefined) updateData.has_delivery = body.hasHomeDelivery;
     if (body.isActive !== undefined) updateData.is_active = body.isActive;
@@ -303,7 +310,7 @@ export async function updateBranch(event: APIGatewayProxyEventV2): Promise<APIGa
       address: updatedBranch.address_text || '',
       openingHours: updatedBranch.opening_hours_text || '',
       phone: updatedBranch.phone_contact || '',
-      whatsapp: updatedBranch.phone_contact || '',
+      whatsapp: updatedBranch.whatsapp_contact || updatedBranch.phone_contact || '',
       hasHomeDelivery: updatedBranch.has_delivery ?? false,
       isActive: updatedBranch.is_active ?? false,
       imageUrl: updatedBranch.image_url || null,

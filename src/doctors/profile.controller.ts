@@ -135,6 +135,7 @@ export async function getProfile(event: APIGatewayProxyEventV2): Promise<APIGate
     commission_percentage: profile.commission_percentage,
     bankAccount,
     medical_center: profile.medical_center || '',
+    consultation_duration: profile.appointment_duration_minutes ?? 30,
 
     // Mapeo de horarios para el frontend - Estructura completa con todos los días
     schedules: (() => {
@@ -617,6 +618,8 @@ export async function updateProfile(event: APIGatewayProxyEventV2): Promise<APIG
       is_published: updatedMainBranch?.is_active ?? false,
       commission_percentage: updatedProfile?.commission_percentage,
       bankAccount,
+      medical_center: updatedProfile?.medical_center || '',
+      consultation_duration: updatedProfile?.appointment_duration_minutes ?? 30,
 
       schedules: (() => {
         const daysMap: Record<number, any> = {};

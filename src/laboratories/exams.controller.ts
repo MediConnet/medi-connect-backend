@@ -17,6 +17,25 @@ import {
   extractIdFromPath,
 } from "../shared/validators";
 
+const PREPARATION_SEPARATOR = "\n\nPreparación: ";
+
+export function splitExamDescription(raw: string | null | undefined): {
+  description: string;
+  preparation: string;
+} {
+  const text = raw ?? "";
+  const idx = text.indexOf(PREPARATION_SEPARATOR);
+  if (idx === -1) return { description: text, preparation: "" };
+  return {
+    description: text.slice(0, idx),
+    preparation: text.slice(idx + PREPARATION_SEPARATOR.length),
+  };
+}
+
+function joinExamDescription(description?: string | null, preparation?: string | null): string | null {
+  return [description, preparation].filter(Boolean).join(PREPARATION_SEPARATOR).trim() || null;
+}
+
 async function getLabProvider(prisma: ReturnType<typeof getPrismaClient>, userId: string) {
   const category = await prisma.service_categories.findFirst({
     where: {
@@ -64,7 +83,7 @@ export async function getExams(event: APIGatewayProxyEventV2): Promise<APIGatewa
     const exams = items.map((e) => ({
       id: e.id,
       name: e.name ?? "",
-      description: e.description ?? "",
+      ...splitExamDescription(e.description),
       price: e.price != null ? Number(e.price) : 0,
       is_available: e.is_available ?? true,
       type: e.type ?? "exam",
@@ -92,7 +111,7 @@ export async function createExam(event: APIGatewayProxyEventV2): Promise<APIGate
     const provider = await getLabProvider(prisma, authContext.user.id);
     if (!provider) return notFoundResponse("Laboratory not found");
 
-    const description = [body.description, body.preparation].filter(Boolean).join("\n\nPreparación: ").trim() || null;
+    const description = joinExamDescription(body.description, body.preparation);
 
     const exam = await prisma.provider_catalog.create({
       data: {
@@ -110,7 +129,7 @@ export async function createExam(event: APIGatewayProxyEventV2): Promise<APIGate
       {
         id: exam.id,
         name: exam.name ?? "",
-        description: exam.description ?? "",
+        ...splitExamDescription(exam.description),
         price: exam.price != null ? Number(exam.price) : 0,
         is_available: exam.is_available ?? true,
       },
@@ -151,9 +170,13 @@ export async function updateExam(event: APIGatewayProxyEventV2): Promise<APIGate
     if (!existing) return notFoundResponse("Exam not found");
 
     let description: string | null | undefined;
-    if (body.description !== undefined) description = body.description;
-    else if (body.preparation !== undefined)
-      description = [existing.description, "Preparación: " + body.preparation].filter(Boolean).join("\n") || null;
+    if (body.description !== undefined || body.preparation !== undefined) {
+      const current = splitExamDescription(existing.description);
+      description = joinExamDescription(
+        body.description !== undefined ? body.description : current.description,
+        body.preparation !== undefined ? body.preparation : current.preparation,
+      );
+    }
 
     const updateData: Record<string, unknown> = {};
     if (body.name !== undefined) updateData.name = body.name;
@@ -169,7 +192,7 @@ export async function updateExam(event: APIGatewayProxyEventV2): Promise<APIGate
     return successResponse({
       id: updated.id,
       name: updated.name ?? "",
-      description: updated.description ?? "",
+      ...splitExamDescription(updated.description),
       price: updated.price != null ? Number(updated.price) : 0,
       is_available: updated.is_available ?? true,
     });

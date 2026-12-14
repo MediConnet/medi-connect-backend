@@ -290,6 +290,7 @@ export async function getPharmacyBranches(
         ciudad: branch.cities?.name || "",
         codigoPostal: "",
         telefono: branch.phone_contact || "",
+        whatsapp: branch.whatsapp_contact || branch.phone_contact || "",
         horarioAtencion,
         calificacion: branch.rating_cache ? Number(branch.rating_cache) : 0,
         disponible24h: branch.is_24h || false,
@@ -355,6 +356,11 @@ export async function getPharmacyBranchById(
       return errorResponse("Pharmacy branch not found", 404, undefined, event);
     }
 
+    prisma.providers.update({
+      where: { id: branch.provider_id as string },
+      data: { profile_views: { increment: 1 } },
+    }).catch((err: any) => console.error("Error incrementing profile_views:", err));
+
     const smartSchedule = formatSmartSchedule(branch.provider_schedules || []);
     const horarioAtencion = smartSchedule !== "Horario no disponible"
       ? smartSchedule
@@ -375,6 +381,7 @@ export async function getPharmacyBranchById(
       ciudad: branch.cities?.name || "",
       codigoPostal: "",
       telefono: branch.phone_contact || "",
+      whatsapp: branch.whatsapp_contact || branch.phone_contact || "",
       horarioAtencion,
       calificacion: branch.rating_cache ? Number(branch.rating_cache) : 0,
       disponible24h: branch.is_24h || false,

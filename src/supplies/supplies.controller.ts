@@ -19,7 +19,119 @@ const extractStoreId = (path: string): string | null => {
   return match ? match[1] : null;
 };
 
+const SCHEDULE_DAYS = [
+  "sunday",
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+] as const;
+
+const PANEL_DAYS_ORDER = [
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+  "sunday",
+] as const;
+
+const timeRegex = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+const scheduleItemSchema = z
+  .object({
+    day: z.enum(SCHEDULE_DAYS),
+    enabled: z.boolean(),
+    startTime: z.string(),
+    endTime: z.string(),
+  })
+  .superRefine((item, ctx) => {
+    if (!item.enabled) return;
+    if (!timeRegex.test(item.startTime)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Hora de inicio inválida (HH:mm)",
+        path: ["startTime"],
+      });
+      return;
+    }
+    if (!timeRegex.test(item.endTime)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Hora de fin inválida (HH:mm)",
+        path: ["endTime"],
+      });
+      return;
+    }
+    if (item.endTime <= item.startTime) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "La hora de fin debe ser posterior a la hora de inicio",
+        path: ["endTime"],
+      });
+    }
+  });
+
+type ScheduleItem = z.infer<typeof scheduleItemSchema>;
+
+const buildScheduleText = (items: ScheduleItem[]): string => {
+  const dayLabels: Record<string, string> = {
+    sunday: "Dom",
+    monday: "Lun",
+    tuesday: "Mar",
+    wednesday: "Mié",
+    thursday: "Jue",
+    friday: "Vie",
+    saturday: "Sáb",
+  };
+  const active = items
+    .filter((i) => i.enabled)
+    .sort(
+      (a, b) =>
+        SCHEDULE_DAYS.indexOf(a.day) - SCHEDULE_DAYS.indexOf(b.day),
+    );
+  if (active.length === 0) return "Cerrado temporalmente";
+  const first = active[0];
+  const homogeneous = active.every(
+    (i) => i.startTime === first.startTime && i.endTime === first.endTime,
+  );
+  if (homogeneous) {
+    if (active.length === 1) {
+      return `${dayLabels[first.day]} ${first.startTime} - ${first.endTime}`;
+    }
+    return `${dayLabels[first.day]} - ${dayLabels[active[active.length - 1].day]}: ${first.startTime} - ${first.endTime}`;
+  }
+  return active
+    .map((i) => `${dayLabels[i.day]} ${i.startTime} - ${i.endTime}`)
+    .join(", ");
+};
+
+const formatTimeUtc = (value: Date | string): string => {
+  const date = new Date(value);
+  const h = date.getUTCHours().toString().padStart(2, "0");
+  const m = date.getUTCMinutes().toString().padStart(2, "0");
+  return `${h}:${m}`;
+};
+
+const buildWorkSchedule = (schedules: any[]) =>
+  PANEL_DAYS_ORDER.map((day) => {
+    const dayIndex = SCHEDULE_DAYS.indexOf(day);
+    const row = schedules.find(
+      (s) => s.day_of_week === dayIndex && s.is_active !== false,
+    );
+    return {
+      day,
+      enabled: !!row,
+      startTime: row?.start_time ? formatTimeUtc(row.start_time) : "08:00",
+      endTime: row?.end_time ? formatTimeUtc(row.end_time) : "18:00",
+    };
+  });
+
 const suppliesProfileSchema = z.object({
+  schedules: z.array(scheduleItemSchema).max(7).optional(),
   name: z.string().min(1).optional(),
   description: z.string().optional(),
   phone: z.string().optional(),
@@ -152,7 +264,13 @@ export async function getSuppliesProfile(
       authContext.user.email,
     );
 
+    const branchSchedules = await prisma.provider_schedules.findMany({
+      where: { branch_id: branch.id },
+      orderBy: { day_of_week: "asc" },
+    });
+
     return successResponse({
+      workSchedule: buildWorkSchedule(branchSchedules),
       id: provider.id,
       name: provider.commercial_name || "",
       description: provider.description || "",
@@ -168,6 +286,8 @@ export async function getSuppliesProfile(
       imageUrl: branch.image_url || provider.logo_url || null,
       preview_images: branch.preview_images || [],
       isActive: Boolean(branch.is_active),
+      visits: provider.profile_views ?? 0,
+      contacts: provider.contact_clicks ?? 0,
     });
   } catch (error: any) {
     console.error(
@@ -320,9 +440,11 @@ export async function updateSuppliesProfile(
         address_text:
           body.address !== undefined ? body.address : branch.address_text,
         opening_hours_text:
-          body.schedule !== undefined
-            ? body.schedule
-            : branch.opening_hours_text,
+          body.schedules !== undefined
+            ? buildScheduleText(body.schedules)
+            : body.schedule !== undefined
+              ? body.schedule
+              : branch.opening_hours_text,
         is_active:
           body.isActive !== undefined ? body.isActive : branch.is_active,
       };
@@ -340,6 +462,26 @@ export async function updateSuppliesProfile(
         data: branchUpdateData,
       });
       console.log('✅ [SUPPLIES] Branch actualizado exitosamente');
+
+      // 4. Actualizar horarios estructurados
+      if (body.schedules !== undefined) {
+        await tx.provider_schedules.deleteMany({
+          where: { branch_id: branch.id },
+        });
+        for (const item of body.schedules) {
+          if (!item.enabled) continue;
+          await tx.provider_schedules.create({
+            data: {
+              id: randomUUID(),
+              branch_id: branch.id,
+              day_of_week: SCHEDULE_DAYS.indexOf(item.day),
+              start_time: new Date(`1970-01-01T${item.startTime}:00Z`),
+              end_time: new Date(`1970-01-01T${item.endTime}:00Z`),
+              is_active: true,
+            },
+          });
+        }
+      }
     });
 
     // --- RECUPERAR PERFIL ACTUALIZADO COMPLETO ---
@@ -362,7 +504,13 @@ export async function updateSuppliesProfile(
       return errorResponse("Sucursal no encontrada al recuperar actualización", 404);
     }
 
+    const updatedSchedules = await prisma.provider_schedules.findMany({
+      where: { branch_id: branch.id },
+      orderBy: { day_of_week: "asc" },
+    });
+
     return successResponse({
+      workSchedule: buildWorkSchedule(updatedSchedules),
       id: updatedProvider.id,
       name: updatedProvider.commercial_name || "",
       description: updatedProvider.description || "",
@@ -455,6 +603,7 @@ export async function getSupplyStores(
         include: {
           provider_branches: {
             where: { is_active: true },
+            orderBy: { is_main: "desc" },
             take: 1,
             include: {
               provider_schedules: {
@@ -477,6 +626,7 @@ export async function getSupplyStores(
         include: {
           provider_branches: {
             where: { is_active: true },
+            orderBy: { is_main: "desc" },
             take: 1,
             include: {
               provider_schedules: {
@@ -578,6 +728,11 @@ export async function getSupplyStoreById(
     });
 
     if (!provider) return errorResponse("Tienda no encontrada", 404);
+
+    prisma.providers.update({
+      where: { id: provider.id },
+      data: { profile_views: { increment: 1 } },
+    }).catch((err: any) => console.error("Error incrementing profile_views:", err));
 
     const mainBranch =
       provider.provider_branches.find((b) => b.is_main) ||

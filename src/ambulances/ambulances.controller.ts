@@ -136,9 +136,12 @@ export async function getAmbulanceProfile(
       name: provider.commercial_name || "Servicio de Ambulancia",
       description: provider.description || "",
       phone: mainBranch?.phone_contact || "",
-      whatsapp: mainBranch?.phone_contact || "",
+      whatsapp: mainBranch?.whatsapp_contact || mainBranch?.phone_contact || "",
+      avgArrivalMinutes: mainBranch?.avg_arrival_minutes ?? null,
+      interprovincialTransfers: mainBranch?.interprovincial_transfers ?? false,
       address: mainBranch?.address_text || "",
       email: provider.users?.email || authContext.user.email || "",
+      contactEmail: mainBranch?.email_contact || provider.users?.email || null,
       rating: mainBranch?.rating_cache
         ? parseFloat(mainBranch.rating_cache.toString())
         : 0,
@@ -156,6 +159,9 @@ export async function getAmbulanceProfile(
       is24h: mainBranch?.is_24h ?? false,
       ambulanceTypes: mainBranch?.ambulance_types || [],
       coverageArea: mainBranch?.coverage_area || null,
+      openingHoursText: mainBranch?.opening_hours_text || null,
+      profileViews: provider.profile_views ?? 0,
+      contactClicks: provider.contact_clicks ?? 0,
     };
 
     console.log(
@@ -209,10 +215,53 @@ export async function updateAmbulanceProfile(
       is24h,
       ambulanceTypes,
       coverageArea,
+      openingHoursText,
+      is_active,
       imageUrl,
       profile_picture_url,
       preview_images,
+      avgArrivalMinutes,
+      interprovincialTransfers,
+      contactEmail,
     } = body;
+
+    let contactEmailValue: string | null | undefined;
+    if (contactEmail !== undefined) {
+      if (contactEmail === null || contactEmail === "") {
+        contactEmailValue = null;
+      } else if (
+        typeof contactEmail !== "string" ||
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail.trim())
+      ) {
+        return errorResponse("Email de contacto inválido", 400);
+      } else {
+        contactEmailValue = contactEmail.trim();
+      }
+    }
+
+    if (whatsapp !== undefined && whatsapp !== null && whatsapp !== "") {
+      if (typeof whatsapp !== "string" || !/^\+?[\d\s-]{7,20}$/.test(whatsapp)) {
+        return errorResponse("WhatsApp inválido", 400);
+      }
+    }
+    if (avgArrivalMinutes !== undefined && avgArrivalMinutes !== null) {
+      if (
+        !Number.isInteger(avgArrivalMinutes) ||
+        avgArrivalMinutes < 1 ||
+        avgArrivalMinutes > 600
+      ) {
+        return errorResponse(
+          "El tiempo medio de llegada debe ser un entero entre 1 y 600 minutos",
+          400,
+        );
+      }
+    }
+    if (
+      interprovincialTransfers !== undefined &&
+      typeof interprovincialTransfers !== "boolean"
+    ) {
+      return errorResponse("interprovincialTransfers debe ser booleano", 400);
+    }
 
     // --- SUBIR IMAGEN A CLOUDINARY ---
     let uploadedImageUrl: string | undefined;
@@ -272,9 +321,7 @@ export async function updateAmbulanceProfile(
     const provider = await prisma.providers.findFirst({
       where: { user_id: authContext.user.id },
       include: {
-        provider_branches: {
-          where: { is_active: true },
-        },
+        provider_branches: true,
       },
     });
 
@@ -322,6 +369,17 @@ export async function updateAmbulanceProfile(
               : mainBranch.coverage_area,
         };
         
+        if (is24h === true) {
+          branchUpdateData.opening_hours_text = "24 horas / 7 días";
+        } else if (typeof openingHoursText === "string") {
+          branchUpdateData.opening_hours_text = openingHoursText.trim() || null;
+        }
+        if (typeof is_active === "boolean") branchUpdateData.is_active = is_active;
+        if (whatsapp !== undefined) branchUpdateData.whatsapp_contact = whatsapp || null;
+        if (contactEmailValue !== undefined) branchUpdateData.email_contact = contactEmailValue;
+        if (avgArrivalMinutes !== undefined) branchUpdateData.avg_arrival_minutes = avgArrivalMinutes;
+        if (interprovincialTransfers !== undefined) branchUpdateData.interprovincial_transfers = interprovincialTransfers;
+
         // Agregar campos de ubicación si están presentes
         if (latitude !== undefined) branchUpdateData.latitude = latitude !== null ? latitude : null;
         if (longitude !== undefined) branchUpdateData.longitude = longitude !== null ? longitude : null;
@@ -369,7 +427,10 @@ export async function updateAmbulanceProfile(
       name: updatedProvider.commercial_name || "Servicio de Ambulancia",
       description: updatedProvider.description,
       phone: updatedBranch?.phone_contact || "",
-      whatsapp: updatedBranch?.phone_contact || "",
+      whatsapp: updatedBranch?.whatsapp_contact || updatedBranch?.phone_contact || "",
+      contactEmail: updatedBranch?.email_contact || updatedProvider.users?.email || null,
+      avgArrivalMinutes: updatedBranch?.avg_arrival_minutes ?? null,
+      interprovincialTransfers: updatedBranch?.interprovincial_transfers ?? false,
       address: updatedBranch?.address_text || "",
       latitude: updatedBranch?.latitude ? Number(updatedBranch.latitude) : null,
       longitude: updatedBranch?.longitude ? Number(updatedBranch.longitude) : null,
@@ -381,6 +442,8 @@ export async function updateAmbulanceProfile(
       is24h: updatedBranch?.is_24h ?? false,
       ambulanceTypes: updatedBranch?.ambulance_types || [],
       coverageArea: updatedBranch?.coverage_area || null,
+      openingHoursText: updatedBranch?.opening_hours_text || null,
+      isActive: updatedBranch?.is_active ?? false,
       profile_picture_url: updatedProvider.users?.profile_picture_url || updatedProvider.logo_url || null,
       logoUrl: updatedProvider.logo_url || updatedBranch?.image_url || null,
       imageUrl: updatedBranch?.image_url || updatedProvider.logo_url || null,

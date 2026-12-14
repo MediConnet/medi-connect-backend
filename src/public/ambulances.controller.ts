@@ -58,7 +58,7 @@ function mapAmbulanceData(ambulance: any) {
     ciudad: mainBranch?.cities?.name || "",
     codigoPostal: "",
     telefono: mainBranch?.phone_contact || "",
-    email: ambulance.users?.email || mainBranch?.email_contact || "",
+    email: mainBranch?.email_contact || ambulance.users?.email || "",
 
     horarioAtencion: horarioAtencion,
 
@@ -83,6 +83,10 @@ function mapAmbulanceData(ambulance: any) {
     servicios: tiposArray,
 
     zonaCobertura: zonaCobertura,
+
+    whatsapp: mainBranch?.whatsapp_contact || mainBranch?.phone_contact || null,
+    tiempoLlegadaMin: mainBranch?.avg_arrival_minutes ?? null,
+    trasladosInterprovinciales: mainBranch?.interprovincial_transfers ?? false,
 
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
@@ -316,6 +320,11 @@ export async function getAmbulanceById(
     if (!ambulance) {
       return errorResponse("Ambulance not found", 404, undefined, event);
     }
+
+    // Contar visita al perfil (sin bloquear la respuesta)
+    prisma.providers
+      .update({ where: { id: ambulance.id }, data: { profile_views: { increment: 1 } } })
+      .catch(console.error);
 
     const formattedAmbulance = mapAmbulanceData(ambulance);
 

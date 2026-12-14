@@ -1540,15 +1540,21 @@ async function approveAdRequest(event: APIGatewayProxyEventV2): Promise<APIGatew
     // del descuento ("15"), y el badge es una etiqueta corta ("Primera Cita"):
     // mandados tal cual no se entendia que era una promocion ni de quien.
     const { parseDiscountPercent } = await import('../shared/ad-discount');
+    const { softCapitalizeName } = await import('../shared/display-name');
     const porcentaje = parseDiscountPercent(updatedAd.title);
-    const nombreProveedor = proveedorAnuncio?.commercial_name?.trim();
+    const nombreProveedor = proveedorAnuncio?.commercial_name
+      ? softCapitalizeName(proveedorAnuncio.commercial_name)
+      : undefined;
     const etiqueta = updatedAd.badge_text?.trim();
     const descripcion = updatedAd.subtitle?.trim();
 
     let pushTitle: string;
     if (porcentaje > 0) {
       pushTitle = nombreProveedor
-        ? `🎉 ${porcentaje}% de descuento en ${nombreProveedor}`
+        ? categorySlug === 'doctor'
+          // Un medico es una persona, no un lugar: "con el Dr(a).", no "en".
+          ? `🎉 ${porcentaje}% de descuento con Dr(a). ${nombreProveedor}`
+          : `🎉 ${porcentaje}% de descuento en ${nombreProveedor}`
         : `🎉 ${porcentaje}% de descuento`;
     } else {
       pushTitle = `🎉 ${updatedAd.title?.trim() || etiqueta || "Nueva promoción"}`;
@@ -1729,11 +1735,13 @@ async function approveRequest(event: APIGatewayProxyEventV2): Promise<APIGateway
     // El paciente debe ver el nombre del establecimiento, no el del
     // representante legal. Las farmacias de cadena se registran sin nombre
     // propio, así que su nombre es el de la cadena.
-    const providerName =
+    const { softCapitalizeName, joinWithAnd } = await import("../shared/display-name");
+    const providerName = softCapitalizeName(
       (categorySlug === "pharmacy" ? chainName : undefined) ||
-      provider.commercial_name ||
-      mainBranch?.name ||
-      "Un nuevo proveedor";
+        provider.commercial_name ||
+        mainBranch?.name ||
+        "Un nuevo proveedor",
+    );
 
     let type: any = "sistema";
     let title = "¡Nuevo proveedor disponible! 🎉";
@@ -1742,9 +1750,9 @@ async function approveRequest(event: APIGatewayProxyEventV2): Promise<APIGateway
     if (categorySlug === "doctor") {
       type = "cita";
       const specialtiesList = provider.provider_specialties?.map(ps => ps.specialties?.name).filter(Boolean) || [];
-      const specialtiesText = specialtiesList.length > 0 ? ` de especialidad ${specialtiesList.join(", ")}` : "";
+      const specialtiesText = specialtiesList.length > 0 ? `, especialista en ${joinWithAnd(specialtiesList as string[])},` : "";
       title = "¡Nuevo especialista disponible! 🩺";
-      body = `El Dr(a). ${providerName}${specialtiesText} se ha unido a DOCALINK. Ya puedes agendar una cita con él.`;
+      body = `Dr(a). ${providerName}${specialtiesText} se ha unido a DOCALINK. Ya puedes agendar tu cita.`;
     } else if (categorySlug === "pharmacy") {
       type = "farmacia";
       const chainText =
@@ -1775,7 +1783,7 @@ async function approveRequest(event: APIGatewayProxyEventV2): Promise<APIGateway
     } else if (categorySlug === "aesthetic") {
       type = "cita";
       title = "¡Nuevo centro estético disponible! 💆";
-      body = `El centro estético ${providerName} se ha unido a DOCALINK. Ya puedes conocer sus tratamientos y agendar una cita.`;
+      body = `El centro estético ${providerName} se ha unido a DOCALINK. Ya puedes conocer sus tratamientos y agendar tu cita.`;
     }
 
     // Destino explícito del tap. Sin esto la app enruta por tipo/palabras
