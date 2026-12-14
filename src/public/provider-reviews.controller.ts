@@ -12,6 +12,18 @@ import {
 import { createProviderReviewSchema, parseBody } from "../shared/validators";
 import { emitToUser } from "../shared/realtime";
 
+async function findReviewableBranch(
+  prisma: ReturnType<typeof getPrismaClient>,
+  branchId: string,
+) {
+  return prisma.provider_branches.findFirst({
+    where: {
+      id: branchId,
+      providers: { verification_status: "APPROVED" },
+    },
+  });
+}
+
 /**
  * Obtener reseñas de una sucursal (público)
  * GET /api/public/branches/{branchId}/reviews
@@ -42,16 +54,11 @@ export async function getProviderReviews(
 
     console.log("🔍 [PUBLIC REVIEWS] Buscando sucursal:", branchId);
 
-    const branch = await prisma.provider_branches.findFirst({
-      where: {
-        id: branchId,
-        is_active: true,
-      },
-    });
+    const branch = await findReviewableBranch(prisma, branchId);
 
     if (!branch) {
       console.error("❌ [PUBLIC REVIEWS] Sucursal no encontrada:", branchId);
-      return errorResponse("Branch not found", 404, undefined, event);
+      return errorResponse("Sucursal no encontrada", 404, undefined, event);
     }
 
     console.log(
@@ -198,7 +205,7 @@ export async function createProviderReview(
         authContext.user.id,
       );
       return errorResponse(
-        "Patient not found. Please complete your profile first.",
+        "Paciente no encontrado. Completa tu perfil primero.",
         404,
         undefined,
         event,
@@ -208,16 +215,23 @@ export async function createProviderReview(
 
     // Buscar la sucursal
     console.log("🔍 [PUBLIC REVIEWS] Verificando sucursal:", branchId);
-    const branch = await prisma.provider_branches.findFirst({
-      where: {
-        id: branchId,
-        is_active: true,
-      },
-    });
+    const branch = await findReviewableBranch(prisma, branchId);
 
     if (!branch) {
       console.error("❌ [PUBLIC REVIEWS] Sucursal no encontrada:", branchId);
-      return errorResponse("Branch not found", 404, undefined, event);
+      const clinic = await prisma.clinics.findFirst({
+        where: { id: branchId },
+        select: { id: true },
+      });
+      if (clinic) {
+        return errorResponse(
+          "No se pudo identificar al profesional para la reseña. Actualiza la app e inténtalo de nuevo.",
+          404,
+          undefined,
+          event,
+        );
+      }
+      return errorResponse("Sucursal no encontrada", 404, undefined, event);
     }
 
     console.log("✅ [PUBLIC REVIEWS] Sucursal encontrada:", branch.id);

@@ -5,6 +5,7 @@ import { addMinutes } from "date-fns";
 import { AuthContext, requireAuth } from "../shared/auth";
 import { logger } from "../shared/logger";
 import { getPrismaClient } from "../shared/prisma";
+import { describeAppointmentWith } from "../shared/appointment-text";
 import { emitToUser, emitToClinic } from "../shared/realtime";
 import {
   errorResponse,
@@ -455,7 +456,7 @@ export async function createAppointment(
         patientId: patient.id,
         type: "cita",
         title: "Cita Agendada",
-        body: `Tu cita con ${isAestheticProvider ? providerName : `Dr(a). ${providerName}`} ha sido registrada para el ${formattedDate} a las ${formattedTime}.`,
+        body: `Tu cita ${describeAppointmentWith({ providerName, isAesthetic: isAestheticProvider })} ha sido registrada para el ${formattedDate} a las ${formattedTime}.`,
         data: {
           targetScreen: "Citas",
           appointmentId: appointment.id,

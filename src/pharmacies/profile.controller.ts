@@ -68,6 +68,12 @@ export async function getProfile(event: APIGatewayProxyEventV2): Promise<APIGate
   const chain = profile.pharmacy_chains;
 
   // ⭐ Si pertenece a una cadena, usar datos de la cadena; si no, usar datos del provider
+  const reviewsAgg = await prisma.reviews.aggregate({
+    where: { provider_branches: { provider_id: profile.id } },
+    _avg: { rating: true },
+    _count: { _all: true },
+  });
+
   const formattedResponse = {
     id: profile.id,
     full_name: isChainMember && chain ? chain.name : (profile.commercial_name || user?.email),
@@ -84,17 +90,25 @@ export async function getProfile(event: APIGatewayProxyEventV2): Promise<APIGate
     description: isChainMember && chain ? (chain.description || '') : (profile.description || ''), // ⭐ Usar descripción de cadena si aplica
     address: mainBranch?.address_text || '',
     phone: mainBranch?.phone_contact || '',
-    whatsapp: mainBranch?.phone_contact || '',
+    whatsapp: mainBranch?.whatsapp_contact || mainBranch?.phone_contact || '',
     latitude: mainBranch?.latitude ? Number(mainBranch.latitude) : null,
     longitude: mainBranch?.longitude ? Number(mainBranch.longitude) : null,
     google_maps_url: mainBranch?.google_maps_url || null,
     status: profile.verification_status,
     is_published: mainBranch?.is_active ?? false,
+    is_active: mainBranch?.is_active ?? false,
     commission_percentage: profile.commission_percentage,
     
     // Información específica de farmacia
     has_delivery: mainBranch?.has_delivery ?? false,
     is_24h: mainBranch?.is_24h ?? false,
+
+    stats: {
+      total_reviews: reviewsAgg._count._all,
+      average_rating: Number(Number(reviewsAgg._avg.rating || 0).toFixed(2)),
+      profile_views: profile.profile_views ?? 0,
+      contact_clicks: profile.contact_clicks ?? 0,
+    },
     
     // Mapeo de horarios para el frontend
     schedules: mainBranch?.provider_schedules.map(sch => ({
@@ -259,7 +273,8 @@ export async function updateProfile(event: APIGatewayProxyEventV2): Promise<APIG
             latitude: body.latitude !== undefined ? body.latitude : undefined,
             longitude: body.longitude !== undefined ? body.longitude : undefined,
             google_maps_url: body.google_maps_url !== undefined ? (body.google_maps_url === "" ? null : body.google_maps_url) : undefined,
-            phone_contact: body.whatsapp || body.phone, 
+            phone_contact: body.phone !== undefined ? body.phone : (!mainBranch.phone_contact ? body.whatsapp : undefined),
+            whatsapp_contact: body.whatsapp,
             is_active: body.is_published,
             has_delivery: body.has_delivery,
             is_24h: body.is_24h,
@@ -328,6 +343,12 @@ export async function updateProfile(event: APIGatewayProxyEventV2): Promise<APIG
       },
     });
 
+    const updatedReviewsAgg = await prisma.reviews.aggregate({
+      where: { provider_branches: { provider_id: profile.id } },
+      _avg: { rating: true },
+      _count: { _all: true },
+    });
+
     const updatedMainBranch = updatedProfile?.provider_branches[0] || null;
     const updatedUser = updatedProfile?.users;
     const updatedIsChainMember = !!(updatedProfile?.chain_id && updatedProfile?.pharmacy_chains);
@@ -350,17 +371,25 @@ export async function updateProfile(event: APIGatewayProxyEventV2): Promise<APIG
       description: updatedIsChainMember && updatedChain ? (updatedChain.description || '') : (updatedProfile?.description || ''), // ⭐ Usar descripción de cadena si aplica
       address: updatedMainBranch?.address_text || '',
       phone: updatedMainBranch?.phone_contact || '',
-      whatsapp: updatedMainBranch?.phone_contact || '',
+      whatsapp: updatedMainBranch?.whatsapp_contact || updatedMainBranch?.phone_contact || '',
       latitude: updatedMainBranch?.latitude ? Number(updatedMainBranch.latitude) : null,
       longitude: updatedMainBranch?.longitude ? Number(updatedMainBranch.longitude) : null,
       google_maps_url: updatedMainBranch?.google_maps_url || null,
       status: updatedProfile?.verification_status,
       is_published: updatedMainBranch?.is_active ?? false,
+      is_active: updatedMainBranch?.is_active ?? false,
       commission_percentage: updatedProfile?.commission_percentage,
       
       has_delivery: updatedMainBranch?.has_delivery ?? false,
       is_24h: updatedMainBranch?.is_24h ?? false,
-      
+
+      stats: {
+        total_reviews: updatedReviewsAgg._count._all,
+        average_rating: Number(Number(updatedReviewsAgg._avg.rating || 0).toFixed(2)),
+        profile_views: updatedProfile?.profile_views ?? 0,
+        contact_clicks: updatedProfile?.contact_clicks ?? 0,
+      },
+
       schedules: updatedMainBranch?.provider_schedules.map(sch => ({
         day_id: sch.day_of_week,
         day: dayNumberToString(sch.day_of_week ?? 0),

@@ -2,6 +2,7 @@ import { getPrismaClient } from "../shared/prisma";
 import { logger } from "../shared/logger";
 import { patientNotificationService } from "../shared/patient-notification.service";
 import { emitToUser, emitToClinic } from "../shared/realtime";
+import { describeAppointmentWith } from "../shared/appointment-text";
 import { formatEcuadorDateLong, formatEcuadorTime } from "../shared/ecuador-time";
 
 /**
@@ -31,7 +32,11 @@ export async function checkAppointmentReminders(): Promise<void> {
       include: {
         clinics: true,
         providers: {
-          select: { commercial_name: true, user_id: true },
+          select: {
+            commercial_name: true,
+            user_id: true,
+            service_categories: { select: { slug: true } },
+          },
         },
         patients: {
           include: {
@@ -51,7 +56,11 @@ export async function checkAppointmentReminders(): Promise<void> {
       const diffHours = diffMs / (1000 * 60 * 60);
 
       const doctorName = app.providers?.commercial_name || "Médico";
-      const clinicName = app.clinics?.name || doctorName;
+      const withProvider = describeAppointmentWith({
+        providerName: doctorName,
+        isAesthetic: app.providers?.service_categories?.slug === "aesthetic",
+        clinicName: app.clinics?.name,
+      });
 
       // Usar formateo local
       const formattedDate = formatEcuadorDateLong(app.scheduled_for);
@@ -64,7 +73,7 @@ export async function checkAppointmentReminders(): Promise<void> {
           patientId: app.patient_id!,
           type: "cita",
           title: "Recordatorio de Cita (48h)",
-          body: `Te recordamos tu cita con Dr(a). ${doctorName} en ${clinicName} el ${formattedDate} a las ${formattedTime}.`,
+          body: `Te recordamos tu cita ${withProvider} el ${formattedDate} a las ${formattedTime}.`,
           data: {
             targetScreen: "Citas",
             appointmentId: app.id,
@@ -80,7 +89,7 @@ export async function checkAppointmentReminders(): Promise<void> {
       if (diffHours <= 24 && diffHours > 12 && !app.reminder_24h_sent) {
         console.log(`🔔 [JOBS] Recordatorio 24h para cita ${app.id} de paciente ${app.patient_id}`);
         const isCash = app.payment_method === "CASH";
-        let bodyMessage = `Recuerda tu cita con Dr(a). ${doctorName} el ${formattedDate} a las ${formattedTime}.`;
+        let bodyMessage = `Recuerda tu cita ${withProvider} el ${formattedDate} a las ${formattedTime}.`;
         if (isCash && app.status !== "CONFIRMED") {
           bodyMessage += " Por favor, confirma tu asistencia desde la app.";
         }
@@ -117,7 +126,7 @@ export async function checkAppointmentReminders(): Promise<void> {
             patientId: app.patient_id!,
             type: "cita",
             title: "Confirmación de Asistencia Requerida",
-            body: `Tu cita con Dr(a). ${doctorName} es en menos de 12 horas. Por favor confirma tu asistencia para mantener tu espacio reservado.`,
+            body: `Tu cita ${withProvider} es en menos de 12 horas. Por favor confirma tu asistencia para mantener tu espacio reservado.`,
             data: {
               targetScreen: "Citas",
               appointmentId: app.id,
@@ -148,7 +157,7 @@ export async function checkAppointmentReminders(): Promise<void> {
           patientId: app.patient_id!,
           type: "cita",
           title: "Tu cita es en 2 horas",
-          body: `Tu cita con Dr(a). ${doctorName} es en 2 horas (${formattedTime}). ¡Te esperamos!`,
+          body: `Tu cita ${withProvider} es en 2 horas (${formattedTime}). ¡Te esperamos!`,
           data: {
             targetScreen: "Citas",
             appointmentId: app.id,

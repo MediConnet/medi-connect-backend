@@ -12,6 +12,7 @@ import {
 } from "../shared/response";
 import { getNuveiEnvMode, nuveiService } from "./nuvei.service";
 import { PAYOUT_TYPE_CLINIC, PAYOUT_TYPE_DOCTOR } from "../shared/constants";
+import { describeAppointmentWith } from "../shared/appointment-text";
 import { resolveCommissionPercent } from "../shared/commission";
 
 /**
@@ -98,7 +99,7 @@ export async function sendPaymentConfirmationEmailHelper(
 
     await sendEmail({
       to: appointment.patients.users.email,
-      subject: `Comprobante de Pago - Cita con ${isAestheticProvider ? doctorName : `Dr(a). ${doctorName}`}`,
+      subject: `Comprobante de Pago - Cita ${describeAppointmentWith({ providerName: doctorName, isAesthetic: isAestheticProvider })}`,
       html: emailHtml,
     });
 
@@ -329,7 +330,12 @@ export async function processNuveiPayment(
           is_paid: true,
         },
         include: {
-          providers: { select: { commercial_name: true } },
+          providers: {
+            select: {
+              commercial_name: true,
+              service_categories: { select: { slug: true } },
+            },
+          },
           clinics: { select: { name: true } },
         },
       });
@@ -345,7 +351,11 @@ export async function processNuveiPayment(
       // Enviar notificaciones push
       if (updatedApp.patient_id) {
         const formattedDoctorName = updatedApp.providers?.commercial_name || "Médico";
-        const clinicName = updatedApp.clinics?.name || formattedDoctorName;
+        const withProvider = describeAppointmentWith({
+          providerName: formattedDoctorName,
+          isAesthetic: updatedApp.providers?.service_categories?.slug === "aesthetic",
+          clinicName: updatedApp.clinics?.name,
+        });
         const formattedDate = updatedApp.scheduled_for ? formatEcuadorDateLong(updatedApp.scheduled_for) : "";
         const formattedTime = updatedApp.scheduled_for ? formatEcuadorTime(updatedApp.scheduled_for) : "";
 
@@ -354,7 +364,7 @@ export async function processNuveiPayment(
           patientId: updatedApp.patient_id,
           type: "cita",
           title: "Pago Exitoso y Cita Confirmada",
-          body: `Tu pago fue procesado con éxito. Tu cita con Dr(a). ${formattedDoctorName} en ${clinicName} está confirmada para el ${formattedDate} a las ${formattedTime}.`,
+          body: `Tu pago fue procesado con éxito. Tu cita ${withProvider} está confirmada para el ${formattedDate} a las ${formattedTime}.`,
           data: {
             targetScreen: "Citas",
             appointmentId: updatedApp.id,

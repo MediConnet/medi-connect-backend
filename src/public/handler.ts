@@ -20,7 +20,7 @@ import {
   createProviderReview,
   getProviderReviews,
 } from "./provider-reviews.controller";
-import { getCities, getPublicSettings, getPublicProviders, getPublicProviderById } from "./public.controller";
+import { getCities, getPublicSettings, getPublicProviders, getPublicProviderById, registerProviderContact } from "./public.controller";
 import { getPublicSpecialties } from "./specialties.controller";
 import { getClinics, getClinicById, getClinicSpecialties, getClinicDoctors } from "./clinics.controller";
 
@@ -71,6 +71,13 @@ export async function handler(
     // Listar proveedores públicos (estética, laboratorios, insumos, etc.)
     if (path === "/api/public/providers" && method === "GET") {
       return await getPublicProviders(event);
+    }
+
+    if (
+      /^\/api\/public\/providers\/[^/]+\/contact\/?$/.test(path) &&
+      method === "POST"
+    ) {
+      return await registerProviderContact(event);
     }
 
     if (path.startsWith("/api/public/providers/") && method === "GET") {

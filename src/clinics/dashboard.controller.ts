@@ -79,6 +79,7 @@ export async function getDashboard(event: APIGatewayProxyEventV2): Promise<APIGa
       todayAppointments,
       pendingAppointments,
       completedAppointments,
+      provider,
     ] = await Promise.all([
       // Total de médicos
       prisma.clinic_doctors.count({
@@ -121,6 +122,10 @@ export async function getDashboard(event: APIGatewayProxyEventV2): Promise<APIGa
           status: 'attended',
         },
       }),
+      prisma.providers.findFirst({
+        where: { user_id: authContext.user.id },
+        select: { profile_views: true, contact_clicks: true },
+      }),
     ]);
 
     // Obtener perfil completo de la clínica
@@ -139,6 +144,8 @@ export async function getDashboard(event: APIGatewayProxyEventV2): Promise<APIGa
       todayAppointments,
       pendingAppointments,
       completedAppointments,
+      profileViews: provider?.profile_views ?? 0,
+      contactClicks: provider?.contact_clicks ?? 0,
       clinic: clinicProfile,
     });
   } catch (error: any) {

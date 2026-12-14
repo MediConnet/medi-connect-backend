@@ -1,8 +1,48 @@
 import { APIGatewayProxyEventV2, APIGatewayProxyResult } from 'aws-lambda';
 import { logger } from '../shared/logger';
 import { getPrismaClient } from '../shared/prisma';
-import { internalErrorResponse, paginatedResponse, successResponse } from '../shared/response';
+import { errorResponse, internalErrorResponse, paginatedResponse, successResponse } from '../shared/response';
 import { TYPE_TO_SLUG } from '../shared/constants';
+import { z } from 'zod';
+
+const providerContactSchema = z.object({
+  channel: z.enum(['call', 'whatsapp', 'maps']),
+});
+
+export async function registerProviderContact(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyResult> {
+  try {
+    const parts = event.requestContext.http.path.split('/').filter(Boolean);
+    const providerId = parts[parts.length - 2];
+    if (!z.string().uuid().safeParse(providerId).success) {
+      return errorResponse('Proveedor no encontrado', 404, undefined, event);
+    }
+
+    let raw: unknown = {};
+    try {
+      raw = event.body ? JSON.parse(event.isBase64Encoded ? Buffer.from(event.body, 'base64').toString('utf-8') : event.body) : {};
+    } catch {
+      return errorResponse('Cuerpo invalido', 400, undefined, event);
+    }
+    const parsed = providerContactSchema.safeParse(raw);
+    if (!parsed.success) {
+      return errorResponse('channel invalido', 400, undefined, event);
+    }
+
+    const prisma = getPrismaClient();
+    const result = await prisma.providers.updateMany({
+      where: { id: providerId },
+      data: { contact_clicks: { increment: 1 } },
+    });
+    if (result.count === 0) {
+      return errorResponse('Proveedor no encontrado', 404, undefined, event);
+    }
+
+    return successResponse({ success: true }, 200, event);
+  } catch (error: any) {
+    logger.error('Error registering provider contact', error);
+    return internalErrorResponse('Failed to register contact', event);
+  }
+}
 
 export async function getCities(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyResult> {
   try {
@@ -201,7 +241,21 @@ export async function getPublicProviderById(event: APIGatewayProxyEventV2): Prom
       return internalErrorResponse("Proveedor no encontrado");
     }
 
+    prisma.providers.update({
+      where: { id: provider.id },
+      data: { profile_views: { increment: 1 } },
+    }).catch((err: any) => console.error("Error incrementing profile_views:", err));
+
     const mainBranch = provider.provider_branches?.find((b: any) => b.is_main) || provider.provider_branches?.[0];
+    let reviewBranchId: string = mainBranch?.id || "";
+    if (!reviewBranchId) {
+      const anyBranch = await prisma.provider_branches.findFirst({
+        where: { provider_id: providerId },
+        orderBy: [{ is_active: "desc" }, { is_main: "desc" }],
+        select: { id: true },
+      });
+      reviewBranchId = anyBranch?.id || "";
+    }
     let rating = 0;
     let totalReviews = 0;
 
@@ -253,16 +307,16 @@ export async function getPublicProviderById(event: APIGatewayProxyEventV2): Prom
 
     const formatted = {
       id: provider.id,
-      branchId: mainBranch?.id || provider.id,
-      mainBranchId: mainBranch?.id || provider.id,
+      branchId: reviewBranchId,
+      mainBranchId: reviewBranchId,
       commercial_name: provider.commercial_name || "Centro Estético",
       name: provider.commercial_name || "Centro Estético",
-      description: provider.description || "Especialistas en belleza, tratamientos faciales, corporales y bienestar integral.",
+      description: provider.description || "",
       logo_url: provider.logo_url || provider.users?.profile_picture_url || "",
       profile_picture_url: provider.logo_url || provider.users?.profile_picture_url || "",
       images: images.length > 0 ? images : [provider.logo_url || "https://images.unsplash.com/photo-1560750588-73207b1ef5b8?w=800"],
-      address: mainBranch?.address_text || "Quito, Ecuador",
-      city: mainBranch?.cities?.name || "Quito",
+      address: mainBranch?.address_text || "",
+      city: mainBranch?.cities?.name || "",
       phone: mainBranch?.phone || mainBranch?.phone_contact || "",
       price: consultationPrice,
       consultation_price: consultationPrice,

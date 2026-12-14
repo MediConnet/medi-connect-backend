@@ -170,8 +170,15 @@ export async function getClinicById(event: APIGatewayProxyEventV2): Promise<APIG
 
     const specialties = (clinic.clinic_specialties || []).map((cs) => cs.specialty);
 
+    if (provider) {
+      prisma.providers
+        .update({ where: { id: provider.id }, data: { profile_views: { increment: 1 } } })
+        .catch((err: any) => console.error("Error incrementing profile_views:", err));
+    }
+
     const formattedClinic = {
       id: clinic.id,
+      providerId: provider?.id ?? null,
       name: clinic.name,
       logoUrl: clinic.logo_url,
       address: clinic.address,

@@ -272,8 +272,11 @@ model provider_branches {
   coverage_area      String?              @db.VarChar(255)
   google_maps_url    String?              @db.VarChar(500)
   preview_images     String[]             @default([])
+  whatsapp_contact   String?              @db.VarChar(20)
+  avg_arrival_minutes Int?
+  interprovincial_transfers Boolean?      @default(false)
   appointments       appointments[]
-  blockedSlots       blocked_slots[]
+  blockedSlots      blocked_slots[]
   featured_branches  featured_branches[]
   patient_favorites  patient_favorites[]
   cities             cities?              @relation(fields: [city_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
@@ -350,6 +353,7 @@ model providers {
   rejection_reason      String?
   medical_center        String?                 @db.VarChar(255)
   profile_views         Int?                    @default(0)
+  contact_clicks        Int?                    @default(0)
   /// Minutos que dura cada cita de este proveedor. Define la separacion entre
   /// turnos en la agenda. El panel solo permite 30 o 60.
   appointment_duration_minutes Int?               @default(30)

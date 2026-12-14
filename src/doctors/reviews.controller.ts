@@ -2,7 +2,7 @@ import { APIGatewayProxyEventV2, APIGatewayProxyResult } from 'aws-lambda';
 import { enum_roles } from '../generated/prisma/client';
 import { AuthContext, requireRole } from '../shared/auth';
 import { getPrismaClient } from '../shared/prisma';
-import { internalErrorResponse, successResponse, paginatedResponse } from '../shared/response';
+import { internalErrorResponse, successResponse } from '../shared/response';
 
 /**
  * GET /api/doctors/reviews
@@ -27,8 +27,12 @@ export async function getDoctorReviews(
       select: { id: true },
     });
 
+    const queryParams = event.queryStringParameters || {};
+    const page = parseInt(queryParams.page || '1', 10);
+    const limit = parseInt(queryParams.limit || '20', 10);
+
     if (!provider) {
-      return successResponse({ reviews: [], averageRating: 0, totalReviews: 0 });
+      return successResponse({ data: [], pagination: { total: 0, page, limit, totalPages: 0 }, averageRating: 0 });
     }
 
     // Obtener todas las sucursales del provider
@@ -40,13 +44,9 @@ export async function getDoctorReviews(
     const branchIds = branches.map((b) => b.id);
 
     if (branchIds.length === 0) {
-      return successResponse({ reviews: [], averageRating: 0, totalReviews: 0 });
+      return successResponse({ data: [], pagination: { total: 0, page, limit, totalPages: 0 }, averageRating: 0 });
     }
 
-    // Paginación
-    const queryParams = event.queryStringParameters || {};
-    const page = parseInt(queryParams.page || '1', 10);
-    const limit = parseInt(queryParams.limit || '20', 10);
     const offset = (page - 1) * limit;
 
     const whereClause = { branch_id: { in: branchIds } };
@@ -92,7 +92,11 @@ export async function getDoctorReviews(
 
     console.log(`✅ [DOCTORS] ${totalReviews} reseñas encontradas para provider ${provider.id}`);
 
-    return paginatedResponse(formatted, totalReviews, page, limit);
+    return successResponse({
+      data: formatted,
+      pagination: { total: totalReviews, page, limit, totalPages: Math.ceil(totalReviews / limit) },
+      averageRating,
+    });
   } catch (error: any) {
     console.error('❌ [DOCTORS] Error al obtener reseñas:', error.message);
     return internalErrorResponse('Failed to get reviews');

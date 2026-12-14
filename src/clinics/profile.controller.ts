@@ -318,6 +318,16 @@ export async function updateProfile(event: APIGatewayProxyEventV2): Promise<APIG
           data: clinicUpdateData,
         });
         console.log('✅ [CLINICS] Clínica actualizada exitosamente');
+
+        const providerUpdateData: any = {};
+        if (body.name !== undefined) providerUpdateData.commercial_name = body.name;
+        if (body.description !== undefined) providerUpdateData.description = body.description;
+        if (Object.keys(providerUpdateData).length > 0) {
+          await tx.providers.updateMany({
+            where: { user_id: authContext.user.id },
+            data: providerUpdateData,
+          });
+        }
       } else {
         console.log('⚠️ [CLINICS] No hay datos para actualizar en clínica');
       }
@@ -503,6 +513,11 @@ export async function uploadLogo(event: APIGatewayProxyEventV2): Promise<APIGate
         logo_url: finalLogoUrl,
         updated_at: new Date(),
       },
+    });
+
+    await prisma.providers.updateMany({
+      where: { user_id: authContext.user.id },
+      data: { logo_url: finalLogoUrl },
     });
 
     console.log('✅ [CLINICS] Logo actualizado exitosamente');

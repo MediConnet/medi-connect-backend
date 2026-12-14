@@ -24,7 +24,8 @@ export async function getReviews(
   const authContext = authResult as AuthContext;
   const prisma = getPrismaClient();
   const queryParams = event.queryStringParameters || {};
-  const userId = queryParams.userId || authContext.user.id;
+  // Siempre el usuario autenticado: no permitir leer reseñas de otro proveedor
+  const userId = authContext.user.id;
   const page = parseInt(queryParams.page || '1', 10);
   const limit = parseInt(queryParams.limit || '20', 10);
   const offset = (page - 1) * limit;
