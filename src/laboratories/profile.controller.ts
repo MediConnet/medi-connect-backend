@@ -12,6 +12,7 @@ import {
 } from "../shared/response";
 import { parseBody, updateLaboratoryProfileSchema } from "../shared/validators";
 import { LAB_CATEGORY_SLUGS } from "../shared/constants";
+import { announceNewProviderIfBecameReady, isProviderReadyToAnnounce } from "../shared/new-provider-announcement";
 
 function dayIdToSlug(dayId: number): string {
   // IMPORTANT: frontend expects lowercase english slugs
@@ -190,6 +191,9 @@ export async function updateProfile(event: APIGatewayProxyEventV2): Promise<APIG
     const mainBranch = provider.provider_branches[0];
     if (!mainBranch) return notFoundResponse("Laboratory branch not found");
 
+    // Para anunciar el proveedor a los pacientes solo cuando configure sus horarios.
+    const wasReadyToAnnounce = await isProviderReadyToAnnounce(provider.id);
+
     await prisma.$transaction(async (tx) => {
       const providerData: Record<string, unknown> = {};
       if (body.full_name !== undefined) providerData.commercial_name = body.full_name;
@@ -301,6 +305,8 @@ export async function updateProfile(event: APIGatewayProxyEventV2): Promise<APIG
         }
       }
     });
+
+    void announceNewProviderIfBecameReady(provider.id, wasReadyToAnnounce);
 
     const updated = await prisma.providers.findFirst({
       where: { id: provider.id },

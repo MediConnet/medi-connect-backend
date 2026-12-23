@@ -7,6 +7,7 @@ import { errorResponse, internalErrorResponse, notFoundResponse, successResponse
 import { parseBody, updatePharmacyProfileSchema } from '../shared/validators';
 import { randomUUID } from 'crypto';
 import { uploadImageToCloudinary, isBase64Image } from '../shared/cloudinary';
+import { announceNewProviderIfBecameReady, isProviderReadyToAnnounce } from "../shared/new-provider-announcement";
 
 // --- HELPER FUNCTIONS ---
 function dayNumberToString(day: number): string {
@@ -231,6 +232,9 @@ export async function updateProfile(event: APIGatewayProxyEventV2): Promise<APIG
     }
 
     // --- TRANSACCIÓN UNIFICADA ---
+    // Para anunciar el proveedor a los pacientes solo cuando configure sus horarios.
+    const wasReadyToAnnounce = await isProviderReadyToAnnounce(profile.id);
+
     await prisma.$transaction(async (tx) => {
       
       // A. Actualizar Provider (solo si NO pertenece a una cadena)
@@ -321,6 +325,8 @@ export async function updateProfile(event: APIGatewayProxyEventV2): Promise<APIG
         }
       }
     });
+
+    void announceNewProviderIfBecameReady(profile.id, wasReadyToAnnounce);
 
     // --- RECUPERAR PERFIL ACTUALIZADO COMPLETO ---
     const updatedProfile = await prisma.providers.findFirst({
