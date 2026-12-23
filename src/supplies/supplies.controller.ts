@@ -12,6 +12,7 @@ import {
   successResponse,
 } from "../shared/response";
 import { parseBody } from "../shared/validators";
+import { announceNewProviderIfBecameReady, isProviderReadyToAnnounce } from "../shared/new-provider-announcement";
 import { uploadImageToCloudinary, isBase64Image } from "../shared/cloudinary";
 
 const extractStoreId = (path: string): string | null => {
@@ -406,6 +407,9 @@ export async function updateSuppliesProfile(
       uploadedPreviewImages = [];
     }
 
+    // Para anunciar el proveedor a los pacientes solo cuando configure sus horarios.
+    const wasReadyToAnnounce = await isProviderReadyToAnnounce(provider.id);
+
     await prisma.$transaction(async (tx) => {
       // 1. Actualizar users (profile_picture_url)
       if (uploadedProfilePictureUrl !== undefined) {
@@ -483,6 +487,8 @@ export async function updateSuppliesProfile(
         }
       }
     });
+
+    void announceNewProviderIfBecameReady(provider.id, wasReadyToAnnounce);
 
     // --- RECUPERAR PERFIL ACTUALIZADO COMPLETO ---
     const updatedProvider = await prisma.providers.findFirst({
