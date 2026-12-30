@@ -195,14 +195,34 @@ export async function sendEmailToPatient(
 }
 
 /**
+ * Datos del proveedor para citas SIN clínica (médico o centro estético
+ * independiente). Sin esto los correos decían "Clínica" y trataban al centro
+ * estético como "Dr.".
+ */
+export interface IndependentProviderInfo {
+  name?: string | null;
+  address?: string | null;
+  isAesthetic?: boolean;
+  /** true si la canceló el propio proveedor: no se le envía correo a él mismo. */
+  cancelledByProvider?: boolean;
+}
+
+function providerPhrase(name: string, isAesthetic?: boolean): string {
+  return isAesthetic ? `en ${name}` : `con el Dr. ${name}`;
+}
+
+/**
  * Envía notificación cuando se cancela una cita
  */
 export async function notifyAppointmentCancelled(
   appointment: any,
   clinic: any,
   doctor: any,
-  patient: any
+  patient: any,
+  provider?: IndependentProviderInfo
 ): Promise<void> {
+  const establishmentName = clinic?.name || provider?.name || "DOCALINK";
+  const isAesthetic = Boolean(provider?.isAesthetic);
   try {
     const prisma = getPrismaClient();
     
@@ -231,7 +251,7 @@ export async function notifyAppointmentCancelled(
     }
     
     // Enviar email al médico (si está activo)
-    if (doctor?.email && doctor?.is_active) {
+    if (doctor?.email && doctor?.is_active && !provider?.cancelledByProvider) {
       const appointmentDate = appointment.scheduled_for ? new Date(appointment.scheduled_for) : null;
       const emailHtml = generateDoctorCancellationEmail({
         doctorName: doctor.name || 'Médico',
@@ -242,7 +262,7 @@ export async function notifyAppointmentCancelled(
       
       await sendEmail({
         to: doctor.email,
-        subject: `Cita cancelada - ${clinic?.name || 'Clínica'}`,
+        subject: `Cita cancelada - ${establishmentName}`,
         html: emailHtml,
       });
     }
@@ -253,7 +273,7 @@ export async function notifyAppointmentCancelled(
       await sendEmailToPatient(
         patient.users.email,
         patient.full_name || 'Paciente',
-        clinic?.name || 'Clínica',
+        establishmentName,
         {
           appointment_id: appointment.id,
           doctor_id: doctor?.id,
@@ -263,8 +283,9 @@ export async function notifyAppointmentCancelled(
           date: formatDate(appointmentDate),
           time: formatTime(appointmentDate),
           reason: appointment.reason || undefined,
+          is_aesthetic: isAesthetic,
         },
-        clinic?.address,
+        clinic?.address || provider?.address || undefined,
         'Tu cita ha sido cancelada'
       );
     }
@@ -278,7 +299,7 @@ export async function notifyAppointmentCancelled(
         patientId: patient.id,
         type: 'cita',
         title: 'Cita Cancelada',
-        body: `Tu cita con el Dr. ${doctor?.name || 'Médico'} programada para el ${dateStr} a las ${timeStr} ha sido cancelada.`,
+        body: `Tu cita ${providerPhrase(doctor?.name || (isAesthetic ? 'el centro estético' : 'Médico'), isAesthetic)} programada para el ${dateStr} a las ${timeStr} ha sido cancelada.`,
         data: {
           appointmentId: appointment.id,
           status: 'cancelled'
@@ -298,8 +319,12 @@ export async function notifyAppointmentConfirmed(
   appointment: any,
   clinic: any,
   doctor: any,
-  patient: any
+  patient: any,
+  provider?: IndependentProviderInfo
 ): Promise<void> {
+  const establishmentName = clinic?.name || provider?.name || "DOCALINK";
+  const establishmentAddress = clinic?.address || provider?.address || "Dirección no especificada";
+  const isAesthetic = Boolean(provider?.isAesthetic);
   try {
     console.log(`✅ [NOTIFICATIONS] Cita confirmada: ${appointment.id}`);
     
@@ -309,8 +334,8 @@ export async function notifyAppointmentConfirmed(
     if (patient?.users?.email && appointmentDate) {
       const patientEmail = patient.users.email;
       const patientName = patient.full_name || 'Paciente';
-      const clinicName = clinic?.name || 'Clínica';
-      const clinicAddress = clinic?.address || 'Dirección no especificada';
+      const clinicName = establishmentName;
+      const clinicAddress = establishmentAddress;
       
       console.log(`📧 [NOTIFICATIONS] Iniciando envío de email de confirmación a: ${patientEmail}`);
       
@@ -328,6 +353,7 @@ export async function notifyAppointmentConfirmed(
           date: formatDate(appointmentDate),
           time: formatTime(appointmentDate),
           reason: appointment.reason || undefined,
+          is_aesthetic: isAesthetic,
         },
         clinicAddress,
         'Tu cita ha sido confirmada',
@@ -354,7 +380,7 @@ export async function notifyAppointmentConfirmed(
           sendEmailToPatient(
             patientEmail,
             patient.full_name || 'Paciente',
-            clinic?.name || 'Clínica',
+            establishmentName,
             {
               appointment_id: appointment.id,
               doctor_id: doctor?.id,
@@ -364,8 +390,9 @@ export async function notifyAppointmentConfirmed(
               date: formatDate(appointmentDate),
               time: formatTime(appointmentDate),
               reason: appointment.reason || undefined,
+              is_aesthetic: isAesthetic,
             },
-            clinic?.address,
+            clinic?.address || provider?.address || undefined,
             'Recordatorio: Tu cita es mañana',
             true // isReminder = true
           )
@@ -389,7 +416,7 @@ export async function notifyAppointmentConfirmed(
         patientId: patient.id,
         type: 'cita',
         title: 'Cita Confirmada',
-        body: `Tu cita con el Dr. ${doctor?.name || 'Médico'} ha sido confirmada para el ${dateStr} a las ${timeStr}.`,
+        body: `Tu cita ${providerPhrase(doctor?.name || (isAesthetic ? 'el centro estético' : 'Médico'), isAesthetic)} ha sido confirmada para el ${dateStr} a las ${timeStr}.`,
         data: {
           appointmentId: appointment.id,
           status: 'confirmed'
