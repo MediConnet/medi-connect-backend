@@ -299,15 +299,26 @@ export async function updateAppointmentStatus(event: APIGatewayProxyEventV2): Pr
             select: {
               commercial_name: true,
               user_id: true,
+              service_categories: { select: { slug: true } },
+              provider_branches: {
+                orderBy: { is_main: "desc" },
+                take: 1,
+                select: { address_text: true },
+              },
             }
           }
         },
       }).then(async (appointmentWithDetails) => {
         if (appointmentWithDetails) {
-          const doctor = appointmentWithDetails.providers?.user_id 
+          // Solo citas de clínica tienen clinic_id. Antes, para médicos y
+          // centros estéticos independientes se consultaba clinic_id: '' y
+          // Postgres lo rechazaba ("invalid input syntax for type uuid"): se
+          // caía todo el bloque y el paciente no recibía ni el correo ni el
+          // push de cita cancelada/confirmada.
+          const doctor = appointmentWithDetails.providers?.user_id && appointmentWithDetails.clinic_id
             ? await prisma.clinic_doctors.findFirst({
                 where: {
-                  clinic_id: appointmentWithDetails.clinic_id || '',
+                  clinic_id: appointmentWithDetails.clinic_id,
                   user_id: appointmentWithDetails.providers.user_id,
                 },
                 include: {
@@ -322,19 +333,30 @@ export async function updateAppointmentStatus(event: APIGatewayProxyEventV2): Pr
             is_active: true
           };
 
+          // Médico o centro estético sin clínica: nombre, dirección y tipo
+          // para que los correos no digan "Clínica" ni "Dr." a un spa.
+          const providerInfo = {
+            name: appointmentWithDetails.providers?.commercial_name || provider.commercial_name,
+            address: appointmentWithDetails.providers?.provider_branches?.[0]?.address_text || null,
+            isAesthetic: appointmentWithDetails.providers?.service_categories?.slug === "aesthetic",
+            cancelledByProvider: true,
+          };
+
           if (newStatus === enum_appt_status.CONFIRMED) {
             await notifyAppointmentConfirmed(
               appointmentWithDetails,
               appointmentWithDetails.clinics,
               doctorData,
-              appointmentWithDetails.patients
+              appointmentWithDetails.patients,
+              providerInfo
             );
           } else if (newStatus === enum_appt_status.CANCELLED) {
             await notifyAppointmentCancelled(
               appointmentWithDetails,
               appointmentWithDetails.clinics,
               doctorData,
-              appointmentWithDetails.patients
+              appointmentWithDetails.patients,
+              providerInfo
             );
           }
         }
